@@ -107,9 +107,11 @@ def fetch_structure(code, use_cache=True, timeout=20, session=None, cache_path=N
         raise FetchError(f"PDB entry '{code}' was not found at RCSB.")
 
     acc = code.strip().upper()
-    cache_file = os.path.join(root, f"AF-{acc}.pdb")
-    if use_cache and os.path.exists(cache_file) and os.path.getsize(cache_file) > 0:
-        return FetchResult(_read(cache_file), f"AF-{acc}", f"AF-{acc}.pdb", 'alphafold', True, True)
+    if use_cache:
+        for ext in ('pdb', 'cif'):
+            cache_file = os.path.join(root, f"AF-{acc}.{ext}")
+            if os.path.exists(cache_file) and os.path.getsize(cache_file) > 0:
+                return FetchResult(_read(cache_file), f"AF-{acc}", f"AF-{acc}.{ext}", 'alphafold', True, True)
     r = _get(ALPHAFOLD_API.format(acc=acc), timeout, session)
     if r.status_code == 404:
         raise FetchError(f"No AlphaFold DB prediction for UniProt accession '{acc}'.")
@@ -117,11 +119,22 @@ def fetch_structure(code, use_cache=True, timeout=20, session=None, cache_path=N
         raise FetchError(f"AlphaFold DB returned HTTP {r.status_code} for {acc}.")
     try:
         entries = r.json()
-        pdb_url = entries[0]['pdbUrl']
+        entry = entries[0]
+        candidates = []
+        if entry.get('pdbUrl'):
+            candidates.append(('pdb', entry['pdbUrl']))
+        if entry.get('cifUrl'):
+            candidates.append(('cif', entry['cifUrl']))
+        if not candidates:
+            raise KeyError('pdbUrl')
     except (ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
         raise FetchError(f"Unexpected AlphaFold DB response for {acc}.") from e
-    r2 = _get(pdb_url, timeout, session)
-    if r2.status_code != 200 or not r2.text.strip():
-        raise FetchError(f"Could not download AlphaFold model file (HTTP {r2.status_code}).")
-    _write_atomic(cache_file, r2.text)
-    return FetchResult(r2.text, f"AF-{acc}", f"AF-{acc}.pdb", 'alphafold', False, True)
+    last_status = 0
+    for ext, model_url in candidates:
+        r2 = _get(model_url, timeout, session)
+        last_status = r2.status_code
+        if r2.status_code == 200 and r2.text.strip():
+            cache_file = os.path.join(root, f"AF-{acc}.{ext}")
+            _write_atomic(cache_file, r2.text)
+            return FetchResult(r2.text, f"AF-{acc}", f"AF-{acc}.{ext}", 'alphafold', False, True)
+    raise FetchError(f"Could not download AlphaFold model file (HTTP {last_status}).")

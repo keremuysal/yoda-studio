@@ -98,3 +98,24 @@ def test_empty_cache_file_is_ignored(tmp_path):
     s = FakeSession({"1CRN.pdb": Resp(200, PDB_TEXT)})
     r = fetch_structure("1CRN", session=s, cache_path=str(tmp_path))
     assert not r.from_cache and os.path.getsize(tmp_path / "1CRN.pdb") > 0
+
+
+def test_alphafold_cif_url_fallback_when_pdb_url_missing(tmp_path):
+    """Regression (QW-4): AlphaFold DB entries lacking pdbUrl fall back to cifUrl and cache as .cif."""
+    cif_text = "data_AF_P99999\n_entry.id AF_P99999\n"
+    s = FakeSession({
+        "api/prediction/P99999": Resp(200, payload=[{"cifUrl": "https://example.org/AF-P99999-F1-model_v4.cif"}]),
+        "AF-P99999-F1-model_v4.cif": Resp(200, cif_text),
+    })
+    r1 = fetch_structure("P99999", session=s, cache_path=str(tmp_path))
+    assert r1.is_alphafold is True
+    assert r1.label == "AF-P99999"
+    assert r1.filename == "AF-P99999.cif"
+    assert r1.text == cif_text
+    assert not r1.from_cache
+
+    # Second call serves from .cif cache without extra network calls
+    r2 = fetch_structure("P99999", session=s, cache_path=str(tmp_path))
+    assert r2.from_cache is True
+    assert r2.filename == "AF-P99999.cif"
+    assert len(s.calls) == 2

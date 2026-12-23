@@ -36,9 +36,12 @@ class SelectionError(Exception):
         super().__init__(f"{code}: {detail}" if detail else code)
 
 
+import fnmatch
+
 KEYWORDS_WITH_VALUE = {'CHAIN', 'RESI', 'RESN', 'NAME', 'ELEM'}
 FLAG_KEYWORDS = {'ALL', 'HETATM', 'POLYMER', 'PROTEIN', 'NUCLEIC', 'ORGANIC',
-                 'INORGANIC', 'SOLVENT', 'BACKBONE', 'SIDECHAIN'}
+                 'INORGANIC', 'SOLVENT', 'BACKBONE', 'SIDECHAIN',
+                 'WATER', 'WATERS', 'LIGAND', 'LIGANDS', 'ION', 'IONS'}
 BACKBONE_NAMES = {'N', 'CA', 'C', 'O', 'OXT', 'P', "O5'", "C5'", "C4'", "C3'", "O3'", "C2'", "C1'",
                   "O4'", "OP1", "OP2"}
 
@@ -48,18 +51,40 @@ class ASTNode:
         raise NotImplementedError()
 
 
+def _strip_outer_quotes(s: str) -> str:
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        return s[1:-1]
+    return s
+
+
 class _Matcher(ASTNode):
     """Matches atoms by comparing one dict key against a list of values."""
     key = ''
     case_insensitive = False
 
     def __init__(self, value):
-        parts = [p for p in str(value).split(',') if p.strip()]
+        parts = [_strip_outer_quotes(p) for p in str(value).split(',')]
+        parts = [p for p in parts if p]
         if not parts:
             raise SelectionError('empty_value', self.key)
-        self.values = {p.strip().upper() if self.case_insensitive else p.strip() for p in parts}
+        self.values = {p.upper() if self.case_insensitive else p for p in parts}
 
     def evaluate(self, atoms):
+        has_wildcard = any('*' in v or '?' in v for v in self.values)
+        if has_wildcard:
+            out = set()
+            for i, a in enumerate(atoms):
+                target = str(a.get(self.key, ''))
+                target_cmp = target.upper() if self.case_insensitive else target
+                for v in self.values:
+                    if ('*' in v or '?' in v) and fnmatch.fnmatch(target_cmp, v):
+                        out.add(i)
+                        break
+                    elif target_cmp == v:
+                        out.add(i)
+                        break
+            return out
         if self.case_insensitive:
             return {i for i, a in enumerate(atoms) if str(a.get(self.key, '')).upper() in self.values}
         return {i for i, a in enumerate(atoms) if str(a.get(self.key, '')) in self.values}
@@ -84,7 +109,7 @@ class ResnNode(_Matcher):
     case_insensitive = True
 
 
-_RESI_RE = re.compile(r'^(-?\d+)([A-Za-z]?)(?:-(-?\d+)([A-Za-z]?))?$')
+_RESI_RE = re.compile(r'^(-?\d+)([A-Za-z]?)(?:(?:-|:|\.\.)(-?\d+)([A-Za-z]?))?$')
 
 
 class ResiNode(ASTNode):
@@ -139,11 +164,11 @@ class FlagNode(ASTNode):
                 ok = cat == 'polymer' and not a.get('is_nucleic')
             elif f == 'NUCLEIC':
                 ok = bool(a.get('is_nucleic'))
-            elif f == 'ORGANIC':
+            elif f in ('ORGANIC', 'LIGAND', 'LIGANDS'):
                 ok = cat == 'organic'
-            elif f == 'INORGANIC':
+            elif f in ('INORGANIC', 'ION', 'IONS'):
                 ok = cat == 'inorganic'
-            elif f == 'SOLVENT':
+            elif f in ('SOLVENT', 'WATER', 'WATERS'):
                 ok = cat == 'solvent'
             elif f == 'BACKBONE':
                 ok = cat == 'polymer' and a.get('name') in BACKBONE_NAMES
@@ -210,7 +235,7 @@ class NotNode(ASTNode):
 # ---------------------------------------------------------------------------
 # Lexer / parser
 # ---------------------------------------------------------------------------
-_VALUE_CHAR = re.compile(r"[A-Za-z0-9_\-,'\"*.+]")
+_VALUE_CHAR = re.compile(r"[A-Za-z0-9_\-,'\"*.+:?]")
 
 
 class Lexer:
@@ -238,6 +263,16 @@ class Lexer:
             if self.current_char == ')':
                 self.advance()
                 return ('RPAREN', ')')
+            if self.current_char == '&':
+                self.advance()
+                if self.current_char == '&':
+                    self.advance()
+                return ('AND', 'AND')
+            if self.current_char == '|':
+                self.advance()
+                if self.current_char == '|':
+                    self.advance()
+                return ('OR', 'OR')
             if _VALUE_CHAR.match(self.current_char):
                 value = ''
                 while self.current_char is not None and _VALUE_CHAR.match(self.current_char):
@@ -282,6 +317,11 @@ class Parser:
         while self.current_token[0] == 'VALUE':
             parts.append(self.current_token[1])
             self.eat('VALUE')
+            if keyword == 'RESI':
+                # Allow continuing across hyphen in range e.g. "10 - 50" or "10- 50"
+                if (parts[-1] == '-' or parts[-1].endswith('-') or
+                    (self.current_token[0] == 'VALUE' and (self.current_token[1] == '-' or self.current_token[1].startswith('-')))):
+                    continue
             # A VALUE sequence continues only across an explicit comma
             if not parts[-1].endswith(',') and not (self.current_token[0] == 'VALUE'
                                                      and self.current_token[1].startswith(',')):

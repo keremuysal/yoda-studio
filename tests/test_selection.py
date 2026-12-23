@@ -97,3 +97,19 @@ def test_errors_are_structured(atoms, query, code):
 def test_legacy_execute_returns_string_on_error(atoms):
     assert isinstance(SelectionEngine.execute("resi abc", atoms), str)
     assert SelectionEngine.execute("chain A", atoms) == {0, 1, 2, 3}
+
+
+def test_ampersand_and_pipe_boolean_operators(atoms):
+    """Regression (QW-4): & and | operators work with or without surrounding spaces."""
+    assert sel("chain A & name CA", atoms) == {1, 2, 3}
+    assert sel("chain A&name CA", atoms) == {1, 2, 3}
+    assert sel("chain A | chain B", atoms) == set(range(8))
+    assert sel("(chain A & name CA) | (chain B & name N)", atoms) == {1, 2, 3, 5}
+
+
+def test_quoted_matcher_values_strip_outer_quotes(atoms):
+    """Regression (QW-4): Quoted values in _Matcher strip outer quotes while keeping nucleic primes."""
+    assert sel('name "O5\'"', atoms) == {0}
+    assert sel("name 'CA'", atoms) == {1, 2, 3, 4}
+    assert sel('resn "LIG"', atoms) == {6}
+    assert sel("chain 'A', \"B\"", atoms) == set(range(8))

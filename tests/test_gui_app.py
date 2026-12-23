@@ -49,13 +49,13 @@ def test_viewer_window_opens_and_renders_all_modes_without_actor_leaks(qapp):
         assert "Model 2/2" in v.last_load_info["label"]
         v.spin_model.setValue(1)
 
-        # Verify all 6 color modes exist (including separated B-factor and AlphaFold pLDDT)
-        assert v.combo_color.count() == 6
+        # Verify all 8 color modes exist (including B-factor, AlphaFold pLDDT, ESP, and SASA/RSA)
+        assert v.combo_color.count() == 8
 
         # Test all shader modes (especially Toon/Silhouette mode 3) and color modes
         for sh in range(5):
             v.combo_shader.setCurrentIndex(sh)
-            for col in (0, 2, 4, 5, 1):
+            for col in (0, 2, 4, 5, 6, 7, 1):
                 v.combo_color.setCurrentIndex(col)
                 v.rebuild_scene()
 
@@ -175,4 +175,81 @@ def test_pairwise_and_msa_and_blast_windows(qapp):
     bw.cancel_blast()
     bw.go_home()
     hw.close()
+
+
+def test_qw3_docking_i18n_step_icon_worker_signals_and_oserror_handling(qapp, monkeypatch, tmp_path):
+    """Regression (QW-3): Valid docking i18n keys, distinct step-forward icon, result_ready signals, and OSError guards."""
+    from PySide6.QtWidgets import QMessageBox
+
+    # 1. Worker signals renamed to result_ready (not shadowing QThread.finished)
+    assert hasattr(app.FetchWorker, "result_ready")
+    assert hasattr(app.BlastWorker, "result_ready")
+
+    hw = app.HomeWindow()
+    hw.open_viewer()
+    v = hw.viewer
+    try:
+        # 2. Step-forward icon distinct from play icon
+        assert v.player_bar.btn_step_fwd.text() != v.player_bar.btn_play.text()
+
+        # 3. Docking status uses real translated text, never raw missing keys
+        assert "lbl_docking_" not in v.lbl_docking_status.text()
+        pdbqt_sample = (
+            "MODEL 1\n"
+            "REMARK VINA RESULT:      -8.5      0.000      0.000\n"
+            "ATOM      1  C1  LIG A   1       1.000   1.000   1.000  1.00  0.00     0.000 C\n"
+            "ENDMDL\n"
+        )
+        v.load_pdbqt_text(pdbqt_sample, label="sample.pdbqt")
+        assert "lbl_docking_" not in v.lbl_docking_status.text()
+        assert "sample.pdbqt" in v.lbl_docking_status.text()
+        assert "lbl_docking_" not in v.lbl_docking_contacts.text()
+
+        v.clear_docking_poses()
+        assert "lbl_docking_" not in v.lbl_docking_status.text()
+
+        # 4. OSError during file open is caught and reported via QMessageBox.critical
+        critical_calls = []
+        monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: critical_calls.append(a))
+        missing = str(tmp_path / "does_not_exist.pdbqt")
+        assert v.load_pdbqt_file(missing) == []
+        assert len(critical_calls) == 1
+    finally:
+        v.go_home()
+        hw.close()
+
+
+def test_qw2_viewer_defers_trimesh_until_export(qapp, monkeypatch, tmp_path):
+    """Regression (QW-2 GUI follow-up): ViewerWindow.rebuild_scene/refresh_overview must not trigger trimesh until export_mesh."""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    import yoda_core.meshing as meshing_mod
+
+    conv_calls = []
+    real_conv = meshing_mod.polydata_to_trimesh
+
+    def spy_conv(*args, **kwargs):
+        conv_calls.append(1)
+        return real_conv(*args, **kwargs)
+
+    monkeypatch.setattr(meshing_mod, "polydata_to_trimesh", spy_conv)
+
+    hw = app.HomeWindow()
+    hw.open_viewer()
+    v = hw.viewer
+    try:
+        v.load_pdb_text(ca_pdb(helix_ca(10), chain="A"), "1LAZY")
+        assert v.current_mesh_result is not None
+        assert v.current_mesh_result._tmesh is None
+        assert len(conv_calls) == 0
+
+        # Trigger export_mesh -> now trimesh conversion runs exactly once
+        out_stl = str(tmp_path / "exported.stl")
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (out_stl, "Files (*.stl)"))
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.Ok)
+        v.export_mesh("stl")
+        assert len(conv_calls) == 1
+        assert (tmp_path / "exported.stl").exists()
+    finally:
+        v.go_home()
+        hw.close()
 

@@ -315,7 +315,8 @@ def project_ligand_2d(
     else:
         atom_dicts = list(ligand_atoms)
         if not atom_dicts:
-            return np.zeros((0, 2), dtype=float)
+            empty = np.zeros((0, 2), dtype=float)
+            return (empty, np.eye(3, 2, dtype=float)) if return_axes else empty
         if isinstance(atom_dicts[0], (list, tuple, np.ndarray)):
             coords_3d = np.asarray(atom_dicts, dtype=float)
             atom_dicts = [

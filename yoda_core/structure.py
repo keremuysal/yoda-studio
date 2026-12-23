@@ -18,7 +18,7 @@ from scipy.spatial import cKDTree
 
 from .constants import (
     AA3TO1, COVALENT_RADII, ELEMENTS, INORGANIC_RESIDUES, NON_BONDING_ELEMENTS,
-    NUCLEIC_RESIDUES, WATER_RESIDUES,
+    NUC3TO1, NUCLEIC_RESIDUES, WATER_RESIDUES,
 )
 
 
@@ -36,6 +36,12 @@ class ParseReport:
     bad_resi: int = 0
     ss_source: str = 'none'          # 'file' | 'heuristic' | 'none'
     warnings: list[str] = field(default_factory=list)
+    title: str = ""
+    classification: str = ""
+    dep_date: str = ""
+    exp_method: str = ""
+    resolution: float | None = None
+    structure_id: str = ""
 
     @property
     def skipped_total(self):
@@ -76,6 +82,8 @@ def infer_element(raw_name: str, res_name: str, is_het: bool, column_elem: str =
         return 'DEFAULT'
     if is_het and len(letters) >= 2:
         cand = letters[:2]
+        if cand in ('CL', 'BR', 'FE', 'ZN', 'MG', 'MN', 'CU', 'NI', 'CO', 'SE'):
+            return cand
         if res_name.upper() == cand or stripped == cand:
             return cand if (cand in ELEMENTS and cand != 'DEFAULT') else 'DEFAULT'
     if len(raw_name) >= 2 and raw_name[0].isalpha() and len(letters) >= 2:
@@ -119,9 +127,32 @@ class PDBParser:
         altloc_choice = {}
         blank_chain_atoms = []
         explicit_chains = set()
+        title_lines = []
+        exp_lines = []
 
         for line in pdb_text.splitlines():
             rec = line[0:6].strip()
+            if rec == 'HEADER':
+                report.classification = line[10:50].strip() if len(line) >= 11 else ""
+                report.dep_date = line[50:59].strip() if len(line) >= 51 else ""
+                report.structure_id = line[62:66].strip() if len(line) >= 63 else ""
+                continue
+            if rec == 'TITLE':
+                title_lines.append(line[10:].strip() if len(line) >= 11 else "")
+                continue
+            if rec == 'EXPDTA':
+                exp_lines.append(line[10:].strip() if len(line) >= 11 else "")
+                continue
+            if rec == 'REMARK':
+                rem_num = line[6:10].strip()
+                if rem_num == '2':
+                    m = re.search(r'RESOLUTION\.\s*([0-9]+\.?[0-9]*)\s*ANGSTROMS', line, re.IGNORECASE)
+                    if m and report.resolution is None:
+                        try:
+                            report.resolution = float(m.group(1))
+                        except ValueError:
+                            pass
+                continue
             if rec == 'MODEL':
                 try:
                     current_model = int(line[10:14].strip() or line[6:].strip())
@@ -204,6 +235,11 @@ class PDBParser:
         for a in blank_chain_atoms:
             a['chain'] = fallback_chain
 
+        if title_lines:
+            report.title = " ".join(t for t in title_lines if t).strip()
+        if exp_lines:
+            report.exp_method = " ".join(e for e in exp_lines if e).strip()
+
         report.n_models = max(1, len(seen_models))
         report.model_used = seen_models[0] if (model is None and seen_models) else \
             (model if isinstance(model, int) else None)
@@ -239,7 +275,7 @@ class PDBParser:
         groups = {}
         for a in atoms:
             res_nuc = a['res_name'] in NUCLEIC_RESIDUES
-            if not a['is_het'] or a['res_name'] in AA3TO1:
+            if not a['is_het'] or a['res_name'] in AA3TO1 or a['res_name'] in NUCLEIC_RESIDUES:
                 a['category'] = 'polymer'
             elif a['res_name'] in WATER_RESIDUES:
                 a['category'] = 'solvent'
@@ -414,6 +450,7 @@ def _read_cif_category(lines, prefix):
     Supports both ``loop_`` tables and single ``key value`` blocks."""
     n = len(lines)
     i = 0
+    rows_all = []
     while i < n:
         line = lines[i].strip()
         if line == 'loop_':
@@ -428,8 +465,6 @@ def _read_cif_category(lines, prefix):
                 while j < n:
                     s = lines[j].strip()
                     if not s or s.startswith('#'):
-                        if s.startswith('#'):
-                            break
                         j += 1
                         continue
                     if s.startswith('_') or s == 'loop_' or s.startswith('data_'):
@@ -453,15 +488,57 @@ def _read_cif_category(lines, prefix):
             continue
         if line.startswith(prefix + '.'):          # key-value form (one row)
             row = {}
-            while i < n and lines[i].strip().startswith(prefix + '.'):
-                toks = _cif_tokens(lines[i].strip())
+            while i < n:
+                s_raw = lines[i].strip()
+                if not s_raw or s_raw.startswith('#'):
+                    i += 1
+                    continue
+                if not s_raw.startswith(prefix + '.'):
+                    break
+                toks = _cif_tokens(s_raw)
                 key = toks[0][len(prefix) + 1:]
+                val = None
                 if len(toks) > 1:
-                    row[key] = toks[1]
+                    val = toks[1]
+                else:
+                    j = i + 1
+                    while j < n and (not lines[j].strip() or lines[j].strip().startswith('#')):
+                        j += 1
+                    if j < n:
+                        s_next = lines[j].strip()
+                        if s_next.startswith(';'):
+                            text = [s_next[1:]]
+                            j += 1
+                            while j < n and not lines[j].startswith(';'):
+                                text.append(lines[j].rstrip())
+                                j += 1
+                            val = ' '.join(text).strip()
+                            i = j
+                        elif not s_next.startswith('_') and s_next != 'loop_':
+                            if s_next.startswith(("'", '"')):
+                                next_toks = _cif_tokens(s_next)
+                                if next_toks:
+                                    val = next_toks[0]
+                            else:
+                                val = s_next.strip()
+                            i = j
+                if val is not None:
+                    row[key] = val
                 i += 1
-            return [row]
+            if row:
+                rows_all.append(row)
+            continue
         i += 1
-    return []
+    return rows_all
+
+
+def _cif_val(row, *keys, default=''):
+    """Return the first non-missing (not '?' / '.' / '') value for ``keys`` in an mmCIF row."""
+    for k in keys:
+        v = row.get(k)
+        if v is not None and v not in ('?', '.', ''):
+            return v
+    return default
 
 
 def parse_mmcif_text(text, model=None):
@@ -497,15 +574,15 @@ def parse_mmcif_text(text, model=None):
             report.skipped_other_models += 1
             continue
 
-        chain = r.get('auth_asym_id', r.get('label_asym_id', 'A'))
+        chain = _cif_val(r, 'auth_asym_id', 'label_asym_id', default='A')
         try:
-            resi = int(r.get('auth_seq_id', r.get('label_seq_id', '0')))
+            resi = int(_cif_val(r, 'auth_seq_id', 'label_seq_id', default='0'))
         except ValueError:
             resi = 0
             report.bad_resi += 1
         icode = r.get('pdbx_PDB_ins_code', '?')
         icode = '' if icode in ('?', '.') else icode
-        res_name = r.get('auth_comp_id', r.get('label_comp_id', 'UNK')).upper()
+        res_name = _cif_val(r, 'auth_comp_id', 'label_comp_id', default='UNK').upper()
         alt = r.get('label_alt_id', '.')
         if alt not in ('.', '?'):
             key = (mnum, chain, resi, icode, res_name)
@@ -513,9 +590,9 @@ def parse_mmcif_text(text, model=None):
             if altloc_choice[key] != alt:
                 report.skipped_altloc += 1
                 continue
-        name = r.get('auth_atom_id', r.get('label_atom_id', 'UNK')).strip('"').upper()
+        name = _cif_val(r, 'auth_atom_id', 'label_atom_id', default='UNK').strip('"').upper()
         is_het = r.get('group_PDB', 'ATOM') == 'HETATM'
-        col_elem = r.get('type_symbol', '')
+        col_elem = _cif_val(r, 'type_symbol', default='')
         elem = infer_element(name.rjust(4) if len(name) < 4 else name, res_name, is_het, col_elem)
         try:
             b = float(r.get('B_iso_or_equiv', '50'))
@@ -540,14 +617,20 @@ def parse_mmcif_text(text, model=None):
     for row in _read_cif_category(lines, '_struct_conf'):
         if str(row.get('conf_type_id', '')).upper().startswith('HELX'):
             try:
-                helices.append((row['beg_auth_asym_id'], int(row['beg_auth_seq_id']),
-                                int(row['end_auth_seq_id']), 'H'))
+                ch_h = _cif_val(row, 'beg_auth_asym_id', 'beg_label_asym_id')
+                s_h = _cif_val(row, 'beg_auth_seq_id', 'beg_label_seq_id')
+                e_h = _cif_val(row, 'end_auth_seq_id', 'end_label_seq_id')
+                if ch_h and s_h and e_h:
+                    helices.append((ch_h, int(s_h), int(e_h), 'H'))
             except (KeyError, ValueError):
                 pass
     for row in _read_cif_category(lines, '_struct_sheet_range'):
         try:
-            sheets.append((row['beg_auth_asym_id'], int(row['beg_auth_seq_id']),
-                           int(row['end_auth_seq_id']), 'E'))
+            ch_e = _cif_val(row, 'beg_auth_asym_id', 'beg_label_asym_id')
+            s_e = _cif_val(row, 'beg_auth_seq_id', 'beg_label_seq_id')
+            e_e = _cif_val(row, 'end_auth_seq_id', 'end_label_seq_id')
+            if ch_e and s_e and e_e:
+                sheets.append((ch_e, int(s_e), int(e_e), 'E'))
         except (KeyError, ValueError):
             pass
     if helices or sheets:
@@ -555,6 +638,55 @@ def parse_mmcif_text(text, model=None):
         report.ss_source = 'file'
     elif atoms and assign_ss_from_ca(atoms):
         report.ss_source = 'heuristic'
+
+    # Extract metadata for ParseReport
+    for sr in _read_cif_category(lines, '_struct'):
+        if 'title' in sr and sr['title']:
+            report.title = sr['title'].strip("'\" \t\r\n")
+            break
+    for er in _read_cif_category(lines, '_exptl'):
+        if 'method' in er and er['method']:
+            report.exp_method = er['method'].strip("'\" \t\r\n")
+            break
+    for rr in _read_cif_category(lines, '_refine'):
+        for rk in ('ls_d_res_high', 'd_res_high'):
+            if rk in rr:
+                try:
+                    report.resolution = float(rr[rk])
+                    break
+                except (ValueError, TypeError):
+                    pass
+        if report.resolution is not None:
+            break
+    if report.resolution is None:
+        for em in _read_cif_category(lines, '_em_3d_reconstruction'):
+            if 'resolution' in em:
+                try:
+                    report.resolution = float(em['resolution'])
+                    break
+                except (ValueError, TypeError):
+                    pass
+    if report.resolution is None:
+        for rf in _read_cif_category(lines, '_reflns'):
+            if 'd_resolution_high' in rf:
+                try:
+                    report.resolution = float(rf['d_resolution_high'])
+                    break
+                except (ValueError, TypeError):
+                    pass
+    for en in _read_cif_category(lines, '_entry'):
+        if 'id' in en and en['id']:
+            report.structure_id = en['id'].strip("'\" \t\r\n")
+            break
+    for kw in _read_cif_category(lines, '_struct_keywords'):
+        if 'pdbx_keywords' in kw and kw['pdbx_keywords']:
+            report.classification = kw['pdbx_keywords'].strip("'\" \t\r\n")
+            break
+    for rv in _read_cif_category(lines, '_database_PDB_rev'):
+        if 'date_original' in rv and rv['date_original']:
+            report.dep_date = rv['date_original'].strip("'\" \t\r\n")
+            break
+
     report.n_atoms = len(atoms)
     return atoms, report
 
@@ -656,13 +788,120 @@ def chain_sequences(atoms) -> dict[str, str]:
             if rname in AA3TO1:
                 res_map[key] = AA3TO1[rname]
             elif rname in NUCLEIC_RESIDUES:
-                res_map[key] = rname[-1]
+                res_map[key] = NUC3TO1.get(rname, rname[-1])
             else:
                 res_map[key] = 'X'
     return {
         ch: "".join(res_map[k] for k in sorted(res_map))
         for ch in sorted(by_chain)
     }
+
+
+_HYDROPHOBIC_RES = {'ALA', 'VAL', 'ILE', 'LEU', 'MET', 'PHE', 'TRP', 'PRO', 'CYS', 'CYX', 'CYM', 'MSE'}
+_CHARGED_POS_RES = {'ARG', 'LYS', 'HIS', 'HID', 'HIE', 'HIP', 'LYN'}
+_CHARGED_NEG_RES = {'ASP', 'GLU', 'ASH', 'GLH'}
+_POLAR_RES = {'SER', 'THR', 'ASN', 'GLN', 'TYR', 'GLY', 'SEC', 'PYL'}
+
+
+def classify_residue_physicochemical(res_name: str, is_nucleic: bool = False) -> str:
+    """Classify a residue into physicochemical category:
+    ``'hydrophobic'`` | ``'charged_pos'`` | ``'charged_neg'`` | ``'polar'`` | ``'nucleic'`` | ``'other'``.
+    """
+    r = (res_name or 'UNK').upper()
+    if is_nucleic or r in NUCLEIC_RESIDUES:
+        return 'nucleic'
+    if r in _HYDROPHOBIC_RES:
+        return 'hydrophobic'
+    if r in _CHARGED_POS_RES:
+        return 'charged_pos'
+    if r in _CHARGED_NEG_RES:
+        return 'charged_neg'
+    if r in _POLAR_RES:
+        return 'polar'
+    return 'other'
+
+
+def extract_chain_residues(atoms) -> dict[str, list[dict]]:
+    """Extract ordered primary sequence residue metadata per chain for the active model.
+
+    Each residue dict contains:
+    ``chain``, ``resi``, ``icode``, ``res_name``, ``one_letter``, ``ss``,
+    ``phys_class``, ``atom_indices``, ``ca_index``, ``ca_coord``.
+    """
+    if not atoms:
+        return {}
+    first_model = atoms[0].get('model', 1)
+    has_polymer = any(a.get('model', 1) == first_model and a.get('category') == 'polymer' for a in atoms)
+
+    by_chain: dict[str, dict[tuple[int, str], dict]] = {}
+    for idx, a in enumerate(atoms):
+        if a.get('model', 1) != first_model:
+            continue
+        cat = a.get('category', 'polymer')
+        if has_polymer:
+            if cat != 'polymer':
+                continue
+        else:
+            if cat == 'solvent':
+                continue
+
+        ch = a.get('chain') or 'A'
+        resi = int(a.get('resi', 0))
+        icode = a.get('icode', '') or ''
+        key = (resi, icode)
+        chain_map = by_chain.setdefault(ch, {})
+        rec = chain_map.get(key)
+        if rec is None:
+            rname = (a.get('res_name') or 'UNK').upper()
+            if rname in AA3TO1:
+                one_let = AA3TO1[rname]
+            elif rname in NUCLEIC_RESIDUES:
+                one_let = NUC3TO1.get(rname, rname[-1])
+            else:
+                one_let = 'X'
+            is_nuc = bool(a.get('is_nucleic')) or (rname in NUCLEIC_RESIDUES)
+            rec = {
+                'chain': ch,
+                'resi': resi,
+                'icode': icode,
+                'res_name': rname,
+                'one_letter': one_let,
+                'ss': a.get('ss', 'C') or 'C',
+                'phys_class': classify_residue_physicochemical(rname, is_nuc),
+                'atom_indices': [],
+                'ca_index': idx,
+                'ca_coord': (float(a['x']), float(a['y']), float(a['z'])),
+                '_has_ca': False,
+                '_has_c4': False,
+            }
+            chain_map[key] = rec
+
+        rec['atom_indices'].append(idx)
+        aname = (a.get('name') or '').strip().upper()
+        if a.get('ss') in ('H', 'E') and rec['ss'] == 'C':
+            rec['ss'] = a['ss']
+        if (aname == 'CA' or a.get('is_ca')) and not rec['_has_ca']:
+            rec['ca_index'] = idx
+            rec['ca_coord'] = (float(a['x']), float(a['y']), float(a['z']))
+            rec['ss'] = a.get('ss', rec['ss']) or rec['ss']
+            rec['_has_ca'] = True
+        elif aname in ("C4'", "C4*", "P") and not rec['_has_ca'] and not rec['_has_c4']:
+            rec['ca_index'] = idx
+            rec['ca_coord'] = (float(a['x']), float(a['y']), float(a['z']))
+            rec['_has_c4'] = True
+
+    result: dict[str, list[dict]] = {}
+    for ch in sorted(by_chain):
+        chain_map = by_chain[ch]
+        res_list = []
+        for k in sorted(chain_map):
+            item = chain_map[k]
+            item.pop('_has_ca', None)
+            item.pop('_has_c4', None)
+            res_list.append(item)
+        result[ch] = res_list
+    return result
+
 
 
 def compute_ramachandran(atoms) -> list[dict]:
@@ -775,8 +1014,212 @@ def find_binding_site_residues(atoms, cutoff: float = 4.5) -> list[dict]:
     return sites
 
 
+# ---------------------------------------------------------------------------
+# Geometric Measurements (Distance, Angle, Dihedral)
+# ---------------------------------------------------------------------------
+def compute_distance(p1, p2) -> float:
+    """Euclidean distance between two atoms or 3D points in Angstroms."""
+    xyz1 = np.array([p1['x'], p1['y'], p1['z']] if isinstance(p1, dict) else p1, dtype=float)
+    xyz2 = np.array([p2['x'], p2['y'], p2['z']] if isinstance(p2, dict) else p2, dtype=float)
+    return float(np.linalg.norm(xyz1 - xyz2))
+
+
+def compute_angle(p1, p2, p3) -> float:
+    """Angle in degrees at vertex p2 formed by vectors (p1 - p2) and (p3 - p2)."""
+    xyz1 = np.array([p1['x'], p1['y'], p1['z']] if isinstance(p1, dict) else p1, dtype=float)
+    xyz2 = np.array([p2['x'], p2['y'], p2['z']] if isinstance(p2, dict) else p2, dtype=float)
+    xyz3 = np.array([p3['x'], p3['y'], p3['z']] if isinstance(p3, dict) else p3, dtype=float)
+    v1 = xyz1 - xyz2
+    v2 = xyz3 - xyz2
+    n1, n2 = np.linalg.norm(v1), np.linalg.norm(v2)
+    if n1 < 1e-8 or n2 < 1e-8:
+        return 0.0
+    cosine = float(np.dot(v1, v2) / (n1 * n2))
+    cosine = np.clip(cosine, -1.0, 1.0)
+    return float(np.degrees(np.arccos(cosine)))
+
+
+def compute_dihedral(p0, p1, p2, p3) -> float:
+    """IUPAC dihedral torsion angle in degrees [-180, 180] for 4 atoms / points."""
+    xyz0 = np.array([p0['x'], p0['y'], p0['z']] if isinstance(p0, dict) else p0, dtype=float)
+    xyz1 = np.array([p1['x'], p1['y'], p1['z']] if isinstance(p1, dict) else p1, dtype=float)
+    xyz2 = np.array([p2['x'], p2['y'], p2['z']] if isinstance(p2, dict) else p2, dtype=float)
+    xyz3 = np.array([p3['x'], p3['y'], p3['z']] if isinstance(p3, dict) else p3, dtype=float)
+    return _dihedral_deg(xyz0, xyz1, xyz2, xyz3)
+
+
+# ---------------------------------------------------------------------------
+# Non-Covalent Interactions (H-Bonds, Salt Bridges, Disulfide Bridges)
+# ---------------------------------------------------------------------------
+def detect_disulfide_bridges(atoms, min_dist: float = 1.8, max_dist: float = 2.6) -> list[dict]:
+    """Detect disulfide bridges between cysteine residues (SG - SG)."""
+    if not atoms:
+        return []
+    first_model = atoms[0].get('model', 1)
+    sg_atoms = [
+        a for a in atoms
+        if a.get('model', 1) == first_model
+        and a.get('res_name', '').upper() in ('CYS', 'CYX')
+        and a.get('elem') == 'S'
+        and a.get('name') == 'SG'
+    ]
+    if len(sg_atoms) < 2:
+        return []
+    coords = np.array([[a['x'], a['y'], a['z']] for a in sg_atoms], dtype=float)
+    tree = cKDTree(coords)
+    pairs = tree.query_pairs(r=max_dist, output_type='ndarray')
+    bridges = []
+    for i, j in pairs:
+        a1, a2 = sg_atoms[int(i)], sg_atoms[int(j)]
+        rkey1 = (a1.get('chain') or 'A', int(a1.get('resi', 0)), a1.get('icode', ''))
+        rkey2 = (a2.get('chain') or 'A', int(a2.get('resi', 0)), a2.get('icode', ''))
+        if rkey1 == rkey2:
+            continue
+        d = float(np.linalg.norm(coords[i] - coords[j]))
+        if d < min_dist:
+            continue
+        bridges.append({
+            'type': 'disulfide',
+            'distance': round(d, 2),
+            'atom1': a1, 'atom2': a2,
+            'res1': rkey1[1], 'res2': rkey2[1],
+            'chain1': rkey1[0], 'resi1': rkey1[1], 'icode1': rkey1[2], 'resn1': a1.get('res_name', 'CYS'), 'name1': a1.get('name', 'SG'),
+            'chain2': rkey2[0], 'resi2': rkey2[1], 'icode2': rkey2[2], 'resn2': a2.get('res_name', 'CYS'), 'name2': a2.get('name', 'SG'),
+        })
+    bridges.sort(key=lambda x: (x['chain1'], x['resi1'], x['chain2'], x['resi2']))
+    return bridges
+
+
+def detect_salt_bridges(atoms, cutoff: float = 4.0) -> list[dict]:
+    """Detect salt bridges between acidic (ASP/GLU) and basic (LYS/ARG/HIS) sidechains."""
+    if not atoms:
+        return []
+    first_model = atoms[0].get('model', 1)
+    acidic_names = {
+        'ASP': {'OD1', 'OD2'},
+        'GLU': {'OE1', 'OE2'},
+    }
+    basic_names = {
+        'LYS': {'NZ'},
+        'ARG': {'NH1', 'NH2', 'NE'},
+        'HIS': {'ND1', 'NE2'},
+    }
+    acid_atoms = []
+    base_atoms = []
+    for a in atoms:
+        if a.get('model', 1) != first_model:
+            continue
+        rname = a.get('res_name', '').upper()
+        aname = a.get('name', '').upper()
+        if rname in acidic_names and aname in acidic_names[rname]:
+            acid_atoms.append(a)
+        elif rname in basic_names and aname in basic_names[rname]:
+            base_atoms.append(a)
+
+    if not acid_atoms or not base_atoms:
+        return []
+
+    acid_coords = np.array([[a['x'], a['y'], a['z']] for a in acid_atoms], dtype=float)
+    base_coords = np.array([[b['x'], b['y'], b['z']] for b in base_atoms], dtype=float)
+    base_tree = cKDTree(base_coords)
+
+    salt_bridges = []
+    seen_pairs = set()
+    for i, a1 in enumerate(acid_atoms):
+        hits = base_tree.query_ball_point(acid_coords[i], r=cutoff)
+        for j in hits:
+            a2 = base_atoms[j]
+            rkey1 = (a1.get('chain') or 'A', int(a1.get('resi', 0)), a1.get('icode', ''))
+            rkey2 = (a2.get('chain') or 'A', int(a2.get('resi', 0)), a2.get('icode', ''))
+            if rkey1 == rkey2:
+                continue
+            pair_key = (rkey1, a1['name'], rkey2, a2['name'])
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
+            d = float(np.linalg.norm(acid_coords[i] - base_coords[j]))
+            salt_bridges.append({
+                'type': 'salt_bridge',
+                'distance': round(d, 2),
+                'atom1': a1, 'atom2': a2,
+                'res1': rkey1[1], 'res2': rkey2[1],
+                'cation_res': rkey2[1], 'anion_res': rkey1[1],
+                'chain_cat': rkey2[0], 'chain_an': rkey1[0],
+                'chain1': rkey1[0], 'resi1': rkey1[1], 'icode1': rkey1[2], 'resn1': a1.get('res_name'), 'name1': a1.get('name'),
+                'chain2': rkey2[0], 'resi2': rkey2[1], 'icode2': rkey2[2], 'resn2': a2.get('res_name'), 'name2': a2.get('name'),
+            })
+    salt_bridges.sort(key=lambda x: (x['distance'], x['chain1'], x['resi1']))
+    return salt_bridges
+
+
+def detect_hydrogen_bonds(atoms, min_dist: float = 2.2, max_dist: float = 3.5) -> list[dict]:
+    """Detect hydrogen bonds (donor N/O -- acceptor O/N, 2.2 <= d <= 3.5 A).
+
+    Excludes intra-residue pairs, adjacent peptide backbone atoms (|resi1 - resi2| <= 1),
+    and existing covalent bonds.
+    """
+    if not atoms:
+        return []
+    first_model = atoms[0].get('model', 1)
+    target_atoms = [
+        a for a in atoms
+        if a.get('model', 1) == first_model and a.get('elem') in ('N', 'O')
+    ]
+    if len(target_atoms) < 2:
+        return []
+
+    coords = np.array([[a['x'], a['y'], a['z']] for a in target_atoms], dtype=float)
+    tree = cKDTree(coords)
+    pairs = tree.query_pairs(r=max_dist, output_type='ndarray')
+    if len(pairs) == 0:
+        return []
+
+    bonds_list = []
+    for i, j in pairs:
+        a1, a2 = target_atoms[int(i)], target_atoms[int(j)]
+        rkey1 = (a1.get('chain') or 'A', int(a1.get('resi', 0)), a1.get('icode', ''))
+        rkey2 = (a2.get('chain') or 'A', int(a2.get('resi', 0)), a2.get('icode', ''))
+        if rkey1 == rkey2:
+            continue
+        if rkey1[0] == rkey2[0] and a1.get('category') == 'polymer' and a2.get('category') == 'polymer':
+            if a1.get('name') in ('N', 'O') and a2.get('name') in ('N', 'O'):
+                if abs(rkey1[1] - rkey2[1]) <= 1:
+                    continue
+        d = float(np.linalg.norm(coords[i] - coords[j]))
+        if d < min_dist:
+            continue
+        bonds_list.append({
+            'type': 'hbond',
+            'distance': round(d, 2),
+            'atom1': a1, 'atom2': a2,
+            'res1': rkey1[1], 'res2': rkey2[1],
+            'donor_res': rkey1[1], 'acceptor_res': rkey2[1],
+            'chain_d': rkey1[0], 'chain_a': rkey2[0],
+            'chain1': rkey1[0], 'resi1': rkey1[1], 'icode1': rkey1[2], 'resn1': a1.get('res_name'), 'name1': a1.get('name'),
+            'chain2': rkey2[0], 'resi2': rkey2[1], 'icode2': rkey2[2], 'resn2': a2.get('res_name'), 'name2': a2.get('name'),
+        })
+    bonds_list.sort(key=lambda x: (x['distance'], x['chain1'], x['resi1']))
+    return bonds_list
+
+
+def detect_non_covalent_interactions(atoms) -> dict:
+    """Aggregate all non-covalent interactions (hydrogen bonds, salt bridges, disulfide bridges)."""
+    hbonds = detect_hydrogen_bonds(atoms)
+    salt_bridges = detect_salt_bridges(atoms)
+    disulfides = detect_disulfide_bridges(atoms)
+    return {
+        'hbonds': hbonds,
+        'hydrogen_bonds': hbonds,
+        'salt_bridges': salt_bridges,
+        'disulfides': disulfides,
+        'disulfide_bridges': disulfides,
+        'total': len(hbonds) + len(salt_bridges) + len(disulfides),
+    }
+
+
 def analyze_structure(atoms, bonds=None) -> dict:
     """Compute a complete biophysical and structural summary for ``atoms``."""
+    from .sasa import compute_sasa
     if not atoms:
         return {
             'n_atoms': 0, 'n_bonds': 0, 'n_models': 0, 'chains': [],
@@ -786,6 +1229,8 @@ def analyze_structure(atoms, bonds=None) -> dict:
             'mean_bfactor': 0.0, 'min_bfactor': 0.0, 'max_bfactor': 0.0,
             'ramachandran': [], 'ramachandran_summary': {'n_evaluated': 0, 'n_favored': 0, 'n_allowed': 0, 'n_outlier': 0, 'favored_pct': 0.0},
             'binding_sites': [], 'sequences': {},
+            'interactions': {'hbonds': [], 'salt_bridges': [], 'disulfides': [], 'total': 0},
+            'sasa': compute_sasa([]),
         }
     if bonds is None:
         bonds = PDBParser.find_bonds(atoms)
@@ -843,5 +1288,7 @@ def analyze_structure(atoms, bonds=None) -> dict:
         },
         'binding_sites': find_binding_site_residues(atoms, cutoff=4.5),
         'sequences': chain_sequences(atoms),
+        'interactions': detect_non_covalent_interactions(atoms),
+        'sasa': compute_sasa(atoms),
     }
 

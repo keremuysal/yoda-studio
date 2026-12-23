@@ -313,3 +313,54 @@ def test_biophysical_analysis_ramachandran_and_binding_pockets():
     assert summary['ramachandran_summary']['n_evaluated'] == 1
     assert summary['sequences'] == {'A': 'AGV'}
 
+
+def test_nucleic_three_letter_codes_use_nuc3to1():
+    """Regression (QW-4): 3-letter nucleic residue names (ADE/CYT/GUA/URA/THY) map via NUC3TO1."""
+    from yoda_core.structure import extract_chain_residues
+
+    res_names = ['ADE', 'CYT', 'GUA', 'URA', 'THY']
+    lines = [
+        atom_line(i + 1, "C4'", rname, 'A', i + 1, float(i * 6), 0.0, 0.0, elem='C')
+        for i, rname in enumerate(res_names)
+    ]
+    atoms = PDBParser.parse_text("\n".join(lines) + "\n")
+    assert chain_sequences(atoms) == {'A': 'ACGUT'}
+    extracted = extract_chain_residues(atoms)
+    assert [r['one_letter'] for r in extracted['A']] == ['A', 'C', 'G', 'U', 'T']
+
+
+def test_mmcif_comment_inside_loop_and_missing_auth_fallback():
+    """Regression (QW-4): '#' comments inside loop_ do not truncate rows, and '?'/'.' fall back to label_*."""
+    cif_with_comments_and_missing = """data_TEST2
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.B_iso_or_equiv
+_atom_site.auth_asym_id
+_atom_site.auth_comp_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 C CA . ALA A 1 ? ? 1.000 2.000 3.000 10.00 ? ? ? 1
+# inline comment inside loop_ must not abort parsing
+ATOM 2 C CA . GLY A 2 . ? 4.000 5.000 6.000 12.00 . . . 1
+#
+"""
+    atoms, rep = parse_mmcif_text(cif_with_comments_and_missing)
+    assert len(atoms) == 2
+    assert rep.bad_resi == 0
+    assert atoms[0]['chain'] == 'A' and atoms[0]['resi'] == 1
+    assert atoms[0]['res_name'] == 'ALA' and atoms[0]['name'] == 'CA'
+    assert atoms[1]['chain'] == 'A' and atoms[1]['resi'] == 2
+    assert atoms[1]['res_name'] == 'GLY' and atoms[1]['name'] == 'CA'
+

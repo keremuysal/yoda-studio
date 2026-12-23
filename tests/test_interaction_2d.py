@@ -459,3 +459,15 @@ def test_interaction_cutoff_respects_min_bounds():
     wide = analyze_ligand_interactions(far_atoms, cutoff=6.0)
     assert wide["counts"]["salt_bridge"] == 0
     assert wide["counts"]["hbond"] == 0
+
+
+def test_project_ligand_2d_empty_list_with_return_axes():
+    """Regression (QW-1 follow-up): project_ligand_2d([], return_axes=True) must return (empty, eye(3, 2))."""
+    coords_only = project_ligand_2d([])
+    assert isinstance(coords_only, np.ndarray)
+    assert coords_only.shape == (0, 2)
+
+    coords_2d, axes = project_ligand_2d([], return_axes=True)
+    assert isinstance(coords_2d, np.ndarray) and coords_2d.shape == (0, 2)
+    assert isinstance(axes, np.ndarray) and axes.shape == (3, 2)
+    np.testing.assert_allclose(axes, np.eye(3, 2, dtype=float))

@@ -11,10 +11,14 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QDialog, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QCheckBox, QSlider, QComboBox,
     QFileDialog, QMessageBox, QGroupBox, QScrollArea, QSplitter,
-    QSpinBox, QDoubleSpinBox, QSplashScreen, QTextBrowser, QTextEdit
+    QSpinBox, QDoubleSpinBox, QSplashScreen, QTextBrowser, QTextEdit,
+    QTabBar, QFrame, QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView
 )
-from PySide6.QtGui import QPixmap, QIcon
-from PySide6.QtCore import Qt, QTimer, QThread, Signal
+from PySide6.QtGui import QPixmap, QIcon, QImage, QPainter, QColor, QBrush, QAction
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QByteArray
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtSvgWidgets import QSvgWidget
 import pyvista as pv
 from pyvistaqt import QtInteractor
 
@@ -28,16 +32,50 @@ import yoda_core.alignment as _core_aln
 import yoda_core.structure_align as _core_str_aln
 import yoda_core.meshing as _core_mesh
 import yoda_core.pdb_io as _core_io
+import yoda_core.sasa as _core_sasa
+import yoda_core.interaction_2d as _core_i2d
+import yoda_core.docking_io as _core_dock
+import yoda_core.smiles_builder as _core_smiles
+import yoda_core.trajectory as _core_traj
+import yoda_core.morphing as _core_morph
+from vtkmodules.util.numpy_support import numpy_to_vtk
 
 ELEMENTS = _core_const.ELEMENTS
 CHAIN_COLORS = _core_const.CHAIN_COLORS
 WATER_RESIDUES = _core_const.WATER_RESIDUES
 PLDDT_BINS = _core_const.PLDDT_BINS
+RSA_BINS = _core_sasa.RSA_BINS
+MAX_SASA = _core_sasa.MAX_SASA
 
 PDBParser = _core_str.PDBParser
 parse_structure_text = _core_str.parse_structure_text
 format_pdb = _core_str.format_pdb
 analyze_structure = _core_str.analyze_structure
+extract_chain_residues = _core_str.extract_chain_residues
+classify_residue_physicochemical = _core_str.classify_residue_physicochemical
+compute_distance = _core_str.compute_distance
+compute_angle = _core_str.compute_angle
+compute_dihedral = _core_str.compute_dihedral
+detect_non_covalent_interactions = _core_str.detect_non_covalent_interactions
+detect_hydrogen_bonds = _core_str.detect_hydrogen_bonds
+detect_salt_bridges = _core_str.detect_salt_bridges
+detect_disulfide_bridges = _core_str.detect_disulfide_bridges
+compute_sasa = _core_sasa.compute_sasa
+compute_atomic_sasa = _core_sasa.compute_atomic_sasa
+compute_residue_sasa = _core_sasa.compute_residue_sasa
+project_ligand_2d = _core_i2d.project_ligand_2d
+analyze_ligand_interactions = _core_i2d.analyze_ligand_interactions
+generate_interaction_svg = _core_i2d.generate_interaction_svg
+list_structure_ligands = _core_i2d.list_structure_ligands
+DockingPose = _core_dock.DockingPose
+PDBQTParser = _core_dock.PDBQTParser
+parse_pdbqt = _core_dock.parse_pdbqt
+parse_pdbqt_text = _core_dock.parse_pdbqt_text
+parse_pdbqt_file = _core_dock.parse_pdbqt_file
+affinity_to_rgb = _core_dock.affinity_to_rgb
+compute_pose_colors = _core_dock.compute_pose_colors
+build_pose_stick_mesh = _core_dock.build_pose_stick_mesh
+analyze_pose_contacts = _core_dock.analyze_pose_contacts
 SelectionEngine = _core_sel.SelectionEngine
 SequenceAligner = _core_aln.SequenceAligner
 MSAAligner = _core_aln.MSAAligner
@@ -50,6 +88,18 @@ FetchError = _core_io.FetchError
 build_mesh = _core_mesh.build_mesh
 MeshParams = _core_mesh.MeshParams
 cartoon_tubes = _core_mesh.cartoon_tubes
+build_ligand_from_smiles = _core_smiles.build_ligand_from_smiles
+SMILESParseError = _core_smiles.SMILESParseError
+SMILES_TEMPLATES = _core_smiles.SMILES_TEMPLATES
+Trajectory = _core_traj.Trajectory
+compute_frame_rmsd = _core_traj.compute_frame_rmsd
+compute_pairwise_rmsd = _core_traj.compute_pairwise_rmsd
+compute_radius_of_gyration = _core_traj.compute_radius_of_gyration
+compute_rmsf = _core_traj.compute_rmsf
+MorphResult = _core_morph.MorphResult
+interpolate_conformations = _core_morph.interpolate_conformations
+match_structure_atoms = _core_morph.match_structure_atoms
+relax_frame_geometry = _core_morph.relax_frame_geometry
 
 # =====================================================================
 # Çeviri Sözlüğü (i18n)
@@ -68,6 +118,7 @@ TRANSLATIONS = {
         'btn_tool_blast': "🔍 NCBI BLAST Search",
         'menu_file': "File",
         'menu_home': "Back to Home",
+        'menu_add_smiles': "Add Molecule from SMILES...",
         'menu_exit': "Exit",
         'menu_help': "Help",
         'menu_about': "About Yoda Studio",
@@ -85,6 +136,8 @@ TRANSLATIONS = {
         'ov_source_loaded': "Source: {source}",
         'ov_structure_empty': "Structure: waiting for a PDB / mmCIF file",
         'ov_structure_loaded': "Structure: {atoms} atoms | {poly} polymer | {lig} ligands",
+        'ov_meta_empty': "Metadata: waiting for PDB / mmCIF header",
+        'ov_meta_loaded': "Method: {method} | Res: {res} | Class: {classification}",
         'ov_render_summary': "View: {rep} | {color} | {theme}",
         'ov_mesh_empty': "Mesh: no generated surface yet",
         'ov_mesh_summary': "Mesh: {faces} faces | {watertight}",
@@ -94,6 +147,57 @@ TRANSLATIONS = {
         'ov_mesh_not_watertight': "needs cleanup",
         'btn_struct_report': "📊 Structure && Pocket Report",
         'struct_report_title': "Biophysical Structure & Pocket Report",
+        'btn_interaction_2d': "🗺️ 2D Interaction Diagram",
+        'interaction_2d_title': "2D Ligand Interaction Diagram (PoseView)",
+        'lbl_select_ligand': "Ligand:",
+        'lbl_pocket_cutoff': "Pocket Cutoff (Å):",
+        'chk_diagram_dark': "Dark Canvas",
+        'btn_save_svg_2d': "💾 Save as SVG",
+        'btn_save_png_2d': "📸 Save as PNG (300 DPI)",
+        'chk_interactions': "🔗 Show Non-Covalent Interactions",
+        'seq_inspector_title': "🧬 Sequence-Structure Inspector",
+        'seq_color_label': "Color:",
+        'seq_color_modes': [
+            "Secondary Structure (Helix / Sheet / Coil)",
+            "Physicochemical (Charged / Hydrophobic / Polar)"
+        ],
+        'seq_empty': "Load a structure to inspect its primary sequence.",
+        'seq_chain_tab': "Chain {chain} ({count})",
+        'seq_info_hover': "Chain {chain} | {resn} {resi} ({letter}) | SS: {ss} | {phys}",
+        'seq_info_selected': "Selected: {count} residues ({atoms} atoms)",
+        'seq_ss_helix': "Helix",
+        'seq_ss_sheet': "Sheet",
+        'seq_ss_coil': "Coil",
+        'seq_phys_hydrophobic': "Hydrophobic",
+        'seq_phys_charged_pos': "Charged (+)",
+        'seq_phys_charged_neg': "Charged (-)",
+        'seq_phys_polar': "Polar",
+        'seq_phys_nucleic': "Nucleic",
+        'seq_phys_other': "Other",
+        'grp_ruler': "7. Distance && Angle Ruler",
+        'lbl_ruler_mode': "Mode:",
+        'ruler_mode_dist': "Distance (2 Atoms)",
+        'ruler_mode_angle': "Bond Angle (3 Atoms)",
+        'btn_ruler_apply': "Measure Atom Indices",
+        'btn_ruler_clear': "Clear Ruler",
+        'lbl_ruler_atom1': "Atom 1: {atom}",
+        'lbl_ruler_atom2': "Atom 2: {atom}",
+        'lbl_ruler_atom3': "Atom 3: {atom}",
+        'lbl_ruler_result_dist': "Distance: {dist:.3f} Å",
+        'lbl_ruler_result_angle': "Angle: {angle:.2f}° (Leg 1: {d1:.2f} Å, Leg 2: {d2:.2f} Å)",
+        'lbl_ruler_empty': "Click 3D atoms or enter indices below",
+        'grp_docking': "8. Molecular Docking (Pose Viewer)",
+        'btn_load_pdbqt': "📂 Open .pdbqt Pose File",
+        'btn_docking_show_all': "👁️ Show All",
+        'btn_docking_clear': "🗑️ Clear",
+        'docking_col_mode': "Mode #",
+        'docking_col_affinity': "Affinity (kcal/mol)",
+        'docking_col_rmsd': "RMSD l.b. (Å)",
+        'docking_col_visible': "Visible",
+        'docking_status_empty': "No .pdbqt docking poses loaded.",
+        'docking_status_loaded': "Loaded {count} poses ({source}) | Best ΔG: {best:.2f} kcal/mol",
+        'docking_contacts_info': "Pocket Contacts: {pocket} residues | H-Bonds: {hbonds}",
+        'docking_contacts_no_receptor': "Active Poses: {active}/{total} (Load receptor PDB/CIF for pocket contacts)",
         'grp_presets': "🌟 Quick PyMOL Presets",
         'pre_pub': "📝 Publication Ribbon",
         'pre_print': "🖨️ 3D Print Surface",
@@ -123,7 +227,9 @@ TRANSLATIONS = {
             "By Chain",
             "PyMOL Emerald Green",
             "B-factor (Flexibility)",
-            "pLDDT (AlphaFold Confidence)"
+            "pLDDT (AlphaFold Confidence)",
+            "⚡ Electrostatic Potential (ESP)",
+            "💧 Solvent Accessibility (SASA / RSA)"
         ],
         'lbl_shader': "Shading && Shader:",
         'shader_modes': [
@@ -212,7 +318,57 @@ TRANSLATIONS = {
         'dlg_watertight': "✅ Model is Manifold / Watertight",
         'dlg_not_watertight': "⚠️ Model exported to slicer.",
         'dlg_img_saved': "High-resolution image saved:\n{path}",
-        'dlg_error': "Error"
+        'dlg_error': "Error",
+        'smiles_dialog_title': "Generate 3D Ligand from SMILES",
+        'smiles_lbl_template': "Predefined Molecule Template:",
+        'smiles_template_custom': "-- Custom SMILES / Enter manually --",
+        'smiles_lbl_input': "SMILES String:",
+        'smiles_placeholder': "e.g. CC(=O)Oc1ccccc1C(=O)O (Aspirin)",
+        'smiles_lbl_name': "Ligand Code / Name:",
+        'smiles_lbl_placement': "3D Placement:",
+        'smiles_place_protein': "Center on Loaded Protein / Binding Pocket",
+        'smiles_place_origin': "Place at Origin (0, 0, 0)",
+        'btn_generate_3d': "⚡ Generate 3D Molecule",
+        'smiles_err_title': "SMILES Parsing Error",
+        'smiles_err_empty': "Please enter a valid SMILES formula.",
+        'smiles_success_title': "3D Ligand Generated",
+        'smiles_success_msg': "Ligand '{name}' successfully generated with {count} atoms and added to the scene.",
+        'traj_title': "Trajectory && NMR Ensemble Player",
+        'traj_rewind': "⏮ Rewind",
+        'traj_play': "▶ Play",
+        'traj_pause': "⏸ Pause",
+        'traj_end': "⏭ End",
+        'traj_loop': "🔁 Loop",
+        'traj_fps': "FPS",
+        'traj_single_model': "Single Model",
+        'traj_info': "Frame: {frame}/{total} | RMSD: {rmsd:.2f} Å",
+        'btn_tool_morph': "🌀 Conformational Morphing (Transition)",
+        'morph_dialog_title': "Conformational Transition & Morphing Wizard",
+        'morph_grp_a': "1. Starting Conformation (Structure A / Apo)",
+        'morph_grp_b': "2. Target Conformation (Structure B / Holo)",
+        'morph_btn_use_active': "📌 Use Active Viewer Structure",
+        'morph_grp_params': "3. Interpolation & Physics Parameters",
+        'morph_lbl_frames': "Number of Frames:",
+        'morph_lbl_loop': "Trajectory Loop:",
+        'morph_loop_oneway': "A → B (One-Way)",
+        'morph_loop_bounce': "A → B → A (Bounce / Oscillation)",
+        'morph_lbl_pacing': "Trajectory Pacing:",
+        'morph_pacing_sinusoidal': "Sinusoidal (Ease-in / Ease-out)",
+        'morph_pacing_linear': "Linear Interpolation",
+        'morph_lbl_filter': "Atom Matching:",
+        'morph_filter_auto': "Auto (All Shared Atoms)",
+        'morph_filter_backbone': "Backbone Only (N, CA, C, O)",
+        'morph_chk_prealign': "Rigid Superposition (Kabsch Pre-Alignment)",
+        'morph_chk_relax': "Clash & Bond Length Relaxation (>10% Strain)",
+        'morph_btn_generate': "🌀 Calculate Morph Trajectory",
+        'morph_btn_preview': "▶ Play in 3D Scene",
+        'morph_btn_export': "💾 Export Multi-Model PDB...",
+        'morph_status_computing': "Calculating Kabsch alignment and intermediate frames...",
+        'morph_summary_empty': "Select two structures and click 'Calculate Morph Trajectory'.",
+        'morph_summary_ready': "Trajectory Ready: {frames} frames | {atoms} matched atoms | Endpoints RMSD: {rmsd} Å",
+        'morph_err_missing_structures': "Please provide both Structure A and Structure B.",
+        'morph_err_failed': "Conformational morphing failed:",
+        'morph_saved_success': "Multi-model PDB successfully saved:"
     },
     'tr': {
         'app_title': "Yoda Studio",
@@ -225,6 +381,7 @@ TRANSLATIONS = {
         'btn_tool_blast': "🔍 NCBI BLAST Arama",
         'menu_file': "Dosya",
         'menu_home': "Ana Menüye Dön",
+        'menu_add_smiles': "SMILES'tan Molekül Ekle...",
         'menu_exit': "Çıkış",
         'menu_help': "Yardım",
         'menu_about': "Yoda Studio Hakkında",
@@ -242,6 +399,8 @@ TRANSLATIONS = {
         'ov_source_loaded': "Kaynak: {source}",
         'ov_structure_empty': "Yapı: bir PDB / mmCIF dosyası bekleniyor",
         'ov_structure_loaded': "Yapı: {atoms} atom | {poly} polimer | {lig} ligand",
+        'ov_meta_empty': "Üstveri: PDB / mmCIF başlığı bekleniyor",
+        'ov_meta_loaded': "Yöntem: {method} | Çözünürlük: {res} | Sınıf: {classification}",
         'ov_render_summary': "Görünüm: {rep} | {color} | {theme}",
         'ov_mesh_empty': "Mesh: henüz üretilmiş yüzey yok",
         'ov_mesh_summary': "Mesh: {faces} yüz | {watertight}",
@@ -251,6 +410,57 @@ TRANSLATIONS = {
         'ov_mesh_not_watertight': "temizleme gerekiyor",
         'btn_struct_report': "📊 Yapı && Bağlanma Cebi Raporu",
         'struct_report_title': "Biyofiziksel Yapı ve Bağlanma Cebi Raporu",
+        'btn_interaction_2d': "🗺️ 2B Etkileşim Haritası",
+        'interaction_2d_title': "2B Ligand Etkileşim Haritası (PoseView)",
+        'lbl_select_ligand': "Ligand:",
+        'lbl_pocket_cutoff': "Cep Mesafesi (Å):",
+        'chk_diagram_dark': "Koyu Tuval",
+        'btn_save_svg_2d': "💾 SVG Olarak Kaydet",
+        'btn_save_png_2d': "📸 PNG Olarak Kaydet (300 DPI)",
+        'chk_interactions': "🔗 Kovalent Olmayan Etkileşimler",
+        'seq_inspector_title': "🧬 Eşzamanlı Dizi-Yapı Gezinti Çubuğu",
+        'seq_color_label': "Renk:",
+        'seq_color_modes': [
+            "İkincil Yapı (Sarmal / Tabaka / İlmek)",
+            "Fizikokimyasal (Yüklü / Hidrofobik / Polar)"
+        ],
+        'seq_empty': "Birincil diziyi incelemek için bir yapı yükleyin.",
+        'seq_chain_tab': "Zincir {chain} ({count})",
+        'seq_info_hover': "Zincir {chain} | {resn} {resi} ({letter}) | SS: {ss} | {phys}",
+        'seq_info_selected': "Seçili: {count} kalıntı ({atoms} atom)",
+        'seq_ss_helix': "Sarmal (Helix)",
+        'seq_ss_sheet': "Tabaka (Sheet)",
+        'seq_ss_coil': "İlmek (Coil)",
+        'seq_phys_hydrophobic': "Hidrofobik",
+        'seq_phys_charged_pos': "Pozitif Yüklü (+)",
+        'seq_phys_charged_neg': "Negatif Yüklü (-)",
+        'seq_phys_polar': "Polar",
+        'seq_phys_nucleic': "Nükleik",
+        'seq_phys_other': "Diğer",
+        'grp_ruler': "7. Mesafe && Açı Cetveli",
+        'lbl_ruler_mode': "Mod:",
+        'ruler_mode_dist': "Mesafe (2 Atom)",
+        'ruler_mode_angle': "Bağ Açısı (3 Atom)",
+        'btn_ruler_apply': "Atom İndekslerini Ölç",
+        'btn_ruler_clear': "Cetveli Temizle",
+        'lbl_ruler_atom1': "Atom 1: {atom}",
+        'lbl_ruler_atom2': "Atom 2: {atom}",
+        'lbl_ruler_atom3': "Atom 3: {atom}",
+        'lbl_ruler_result_dist': "Mesafe: {dist:.3f} Å",
+        'lbl_ruler_result_angle': "Açı: {angle:.2f}° (Kol 1: {d1:.2f} Å, Kol 2: {d2:.2f} Å)",
+        'lbl_ruler_empty': "3B sahnede atomlara tıklayın veya indeks girin",
+        'grp_docking': "8. Moleküler Yerleştirme (Docking)",
+        'btn_load_pdbqt': "📂 .pdbqt Pose Dosyası Aç",
+        'btn_docking_show_all': "👁️ Tümünü Göster",
+        'btn_docking_clear': "🗑️ Temizle",
+        'docking_col_mode': "Mod #",
+        'docking_col_affinity': "Afinite (kcal/mol)",
+        'docking_col_rmsd': "RMSD l.b. (Å)",
+        'docking_col_visible': "Görünür",
+        'docking_status_empty': "Henüz .pdbqt yerleştirme dosyası yüklenmedi.",
+        'docking_status_loaded': "{count} pose yüklendi ({source}) | En İyi ΔG: {best:.2f} kcal/mol",
+        'docking_contacts_info': "Cep Teması: {pocket} kalıntı | H-Bağları: {hbonds}",
+        'docking_contacts_no_receptor': "Aktif Pose: {active}/{total} (Cep teması için reseptör PDB/CIF yükleyin)",
         'grp_presets': "🌟 PyMOL Şablonları",
         'pre_pub': "📝 Yayın Karikatürü",
         'pre_print': "🖨️ 3B Baskı Yüzeyi",
@@ -280,7 +490,9 @@ TRANSLATIONS = {
             "Zincir Bazlı (By Chain)",
             "PyMOL Zümrüt Yeşili",
             "B-Faktörü (Esneklik / Sıcaklık)",
-            "pLDDT (AlphaFold Güven Skoru)"
+            "pLDDT (AlphaFold Güven Skoru)",
+            "⚡ Elektrostatik Potansiyel (ESP)",
+            "💧 Çözücü Erişilebilirliği (SASA / RSA)"
         ],
         'lbl_shader': "Gölgelendirme && Shader:",
         'shader_modes': [
@@ -369,7 +581,57 @@ TRANSLATIONS = {
         'dlg_watertight': "✅ Model Manifold / Su Geçirmez",
         'dlg_not_watertight': "⚠️ Model dilimleyiciye hazır kaydedildi.",
         'dlg_img_saved': "Yüksek çözünürlüklü görsel kaydedildi:\n{path}",
-        'dlg_error': "Hata"
+        'dlg_error': "Hata",
+        'smiles_dialog_title': "SMILES ile 3B Ligand Üretimi",
+        'smiles_lbl_template': "Önceden Tanımlı Şablon:",
+        'smiles_template_custom': "-- Özel SMILES / Kendiniz Yazın --",
+        'smiles_lbl_input': "SMILES Dizgesi:",
+        'smiles_placeholder': "örn. CC(=O)Oc1ccccc1C(=O)O (Aspirin)",
+        'smiles_lbl_name': "Ligand Kodu / Adı:",
+        'smiles_lbl_placement': "3B Konumlandırma:",
+        'smiles_place_protein': "Mevcut Protein Merkezine / Cebi Yakınına Yerleştir",
+        'smiles_place_origin': "Merkeze Yerleştir (0, 0, 0)",
+        'btn_generate_3d': "⚡ 3B Molekül Üret",
+        'smiles_err_title': "SMILES Ayrıştırma Hatası",
+        'smiles_err_empty': "Lütfen geçerli bir SMILES formülü girin.",
+        'smiles_success_title': "3B Ligand Üretildi",
+        'smiles_success_msg': "'{name}' ligandı {count} atomla başarıyla üretildi ve 3B sahneye eklendi.",
+        'traj_title': "Yörünge ve NMR Oynatıcısı",
+        'traj_rewind': "⏮ Başa Sar",
+        'traj_play': "▶ Oynat",
+        'traj_pause': "⏸ Duraklat",
+        'traj_end': "⏭ Son Kare",
+        'traj_loop': "🔁 Döngü",
+        'traj_fps': "FPS",
+        'traj_single_model': "Tek Model",
+        'traj_info': "Kare: {frame}/{total} | RMSD: {rmsd:.2f} Å",
+        'btn_tool_morph': "🌀 Konformasyonel Geçiş (Morphing)",
+        'morph_dialog_title': "Konformasyonel Geçiş ve Morfoloji (Morphing) Sihirbazı",
+        'morph_grp_a': "1. Başlangıç Konformasyonu (Yapı A / Apo)",
+        'morph_grp_b': "2. Hedef Konformasyon (Yapı B / Holo)",
+        'morph_btn_use_active': "📌 Aktif Görüntüleyici Yapısını Kullan",
+        'morph_grp_params': "3. Enterpolasyon ve Fizik Parametreleri",
+        'morph_lbl_frames': "Ara Kare Sayısı:",
+        'morph_lbl_loop': "Yörünge Döngü Tipi:",
+        'morph_loop_oneway': "A → B (Tek Yön)",
+        'morph_loop_bounce': "A → B → A (Gidiş-Dönüş Salınım)",
+        'morph_lbl_pacing': "Yörünge Hızı / Yumuşatma:",
+        'morph_pacing_sinusoidal': "Sinüzoidal (Ease-in / Ease-out)",
+        'morph_pacing_linear': "Doğrusal Enterpolasyon",
+        'morph_lbl_filter': "Atom Eşleme:",
+        'morph_filter_auto': "Otomatik (Tüm Ortak Atomlar)",
+        'morph_filter_backbone': "Sadece Omurga (N, CA, C, O)",
+        'morph_chk_prealign': "Küresel Ön-Hizalama (Kabsch Superposition)",
+        'morph_chk_relax': "Kovalent Bağ ve Çarpışma Rahatlatması (>%10 Sapma)",
+        'morph_btn_generate': "🌀 Geçiş Yörüngesini Hesapla",
+        'morph_btn_preview': "▶ 3B Sahnede Oynat",
+        'morph_btn_export': "💾 Çok Modelli PDB Olarak Dışa Aktar...",
+        'morph_status_computing': "Kabsch hizalaması ve ara kareler hesaplanıyor...",
+        'morph_summary_empty': "İki yapıyı belirleyip 'Geçiş Yörüngesini Hesapla' butonuna tıklayın.",
+        'morph_summary_ready': "Yörünge Hazır: {frames} kare | {atoms} eşleşen atom | Uç Nokta RMSD: {rmsd} Å",
+        'morph_err_missing_structures': "Lütfen hem Yapı A hem de Yapı B'yi yükleyin.",
+        'morph_err_failed': "Konformasyonel geçiş hesaplanamadı:",
+        'morph_saved_success': "Çok modelli PDB başarıyla kaydedildi:"
     }
 }
 
@@ -395,6 +657,8 @@ DARK_THEME_CSS = """
     QSlider::handle:horizontal { background: #8de5b8; width: 16px; margin: -6px 0; border-radius: 8px; }
     QScrollArea { border: none; background: transparent; }
     QSplitter::handle { background: #253246; width: 2px; }
+    QTableWidget { background-color: #0f172a; border: 1px solid #314158; border-radius: 8px; gridline-color: #1e293b; color: #e5eefc; font-size: 12px; }
+    QHeaderView::section { background-color: #152238; color: #8de5b8; font-weight: 700; border: 1px solid #253246; padding: 4px; font-size: 11px; }
     
     QSpinBox, QDoubleSpinBox {
         background-color: #0f172a; border: 1px solid #314158; border-radius: 6px; color: #8de5b8; font-weight: bold; padding: 3px 6px;
@@ -440,7 +704,7 @@ def adjust_saturation(rgb, factor):
 # Asenkron Veri İndirme ve NCBI BLAST İşçileri (Workers)
 # =====================================================================
 class FetchWorker(QThread):
-    finished = Signal(str, str)
+    result_ready = Signal(str, str)
     finished_result = Signal(object)
     error = Signal(str)
 
@@ -457,14 +721,14 @@ class FetchWorker(QThread):
             res = fetch_structure(self.code)
             if not self._is_cancelled:
                 self.finished_result.emit(res)
-                self.finished.emit(res.text, res.label)
+                self.result_ready.emit(res.text, res.label)
         except Exception as e:
             if not self._is_cancelled:
                 self.error.emit(str(e))
 
 
 class BlastWorker(QThread):
-    finished = Signal(str)
+    result_ready = Signal(str)
     error = Signal(str)
     progress = Signal(str)
 
@@ -521,7 +785,7 @@ class BlastWorker(QThread):
                     if 'ThereAreHits=yes' in poll_res.text:
                         break
                     else:
-                        self.finished.emit("No hits found.")
+                        self.result_ready.emit("No hits found.")
                         return
 
             if self._is_cancelled:
@@ -539,7 +803,7 @@ class BlastWorker(QThread):
                 return
 
             pre_match = re.search(r'<PRE>(.*?)</PRE>', final_res.text, re.DOTALL | re.IGNORECASE)
-            self.finished.emit(pre_match.group(1) if pre_match else final_res.text)
+            self.result_ready.emit(pre_match.group(1) if pre_match else final_res.text)
 
         except Exception as e:
             if not self._is_cancelled:
@@ -796,18 +1060,24 @@ class MSAWindow(BaseAppWindow):
             return
         path, _ = QFileDialog.getSaveFileName(self, self.t('btn_exp_clustal'), "alignment.aln", "Clustal Alignment (*.aln *.txt)")
         if path:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(MSAAligner.format_clustal(self.last_aligned))
-            QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            try:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(MSAAligner.format_clustal(self.last_aligned))
+                QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
 
     def export_fasta(self):
         if not self.last_aligned:
             return
         path, _ = QFileDialog.getSaveFileName(self, self.t('btn_exp_fasta'), "aligned.fasta", "FASTA Files (*.fasta *.fa)")
         if path:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(MSAAligner.format_fasta(self.last_aligned))
-            QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            try:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(MSAAligner.format_fasta(self.last_aligned))
+                QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
 
 
 # =====================================================================
@@ -893,7 +1163,7 @@ class BlastWindow(BaseAppWindow):
         self.worker = BlastWorker(seq, prog, db)
         self.worker.progress.connect(self.lbl_status.setText)
         self.worker.error.connect(self.on_blast_error)
-        self.worker.finished.connect(self.on_blast_finished)
+        self.worker.result_ready.connect(self.on_blast_finished)
         self.worker.start()
 
     def cancel_blast(self):
@@ -1159,6 +1429,12 @@ class StructuralAlignmentWindow(BaseAppWindow):
         self.btn_save_tsv.clicked.connect(self.save_alignment_tsv)
         left_lay.addWidget(self.btn_save_tsv)
 
+        self.btn_morph = QPushButton()
+        self.btn_morph.setEnabled(False)
+        self.btn_morph.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; margin-top: 6px;")
+        self.btn_morph.clicked.connect(self.open_morph_dialog)
+        left_lay.addWidget(self.btn_morph)
+
         left_lay.addStretch()
         splitter.addWidget(left_panel)
 
@@ -1199,6 +1475,7 @@ class StructuralAlignmentWindow(BaseAppWindow):
         self.btn_align.setText(self.t('btn_run_str_align'))
         self.btn_save_pdb.setText(self.t('btn_save_aligned_pdb'))
         self.btn_save_tsv.setText(self.t('btn_save_align_tsv'))
+        self.btn_morph.setText(self.t('btn_tool_morph'))
         if self.last_align_result is None:
             self.lbl_rmsd.setText(self.t('lbl_rmsd_empty'))
         if not self.atoms_A:
@@ -1231,9 +1508,13 @@ class StructuralAlignmentWindow(BaseAppWindow):
     def open_file(self, sid):
         path, _ = QFileDialog.getOpenFileName(self, self.t('btn_file'), "", "Structure Files (*.pdb *.cif *.mmcif *.ent *.txt)")
         if path:
-            with open(path, 'r', encoding='utf-8', errors='ignore') as f:
-                atoms, _ = parse_structure_text(f.read(), filename_hint=os.path.basename(path))
-                self._set_atoms(sid, atoms, os.path.basename(path))
+            try:
+                with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                    atoms, _ = parse_structure_text(f.read(), filename_hint=os.path.basename(path))
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
+                return
+            self._set_atoms(sid, atoms, os.path.basename(path))
 
     def _set_atoms(self, sid, atoms, lbl):
         if not atoms:
@@ -1249,6 +1530,7 @@ class StructuralAlignmentWindow(BaseAppWindow):
         self.last_align_result = None
         self.btn_save_pdb.setEnabled(False)
         self.btn_save_tsv.setEnabled(False)
+        self.btn_morph.setEnabled(bool(self.atoms_A and self.atoms_B))
         self.lbl_rmsd.setText(self.t('lbl_rmsd_empty'))
         self.render_structures(self.atoms_A, self.atoms_B)
 
@@ -1262,6 +1544,7 @@ class StructuralAlignmentWindow(BaseAppWindow):
             self.last_align_result = res
             self.btn_save_pdb.setEnabled(True)
             self.btn_save_tsv.setEnabled(True)
+            self.btn_morph.setEnabled(True)
             self.lbl_rmsd.setText(
                 f"RMSD: {res.rmsd:.3f} Å | TM-Score: {res.tm_score:.4f} (Matched: {res.n_pairs} CA)\n"
                 f"All-Pairs RMSD: {res.rmsd_all:.3f} Å ({res.n_all} pairs) | "
@@ -1271,23 +1554,35 @@ class StructuralAlignmentWindow(BaseAppWindow):
         except Exception as e:
             QMessageBox.critical(self, self.t('dlg_error'), self.t('err_str_align') + f"\n{str(e)}")
 
+    def open_morph_dialog(self):
+        target_b = self.last_align_result.atoms_b if self.last_align_result else self.atoms_B
+        dlg = MorphDialog(self, atoms_A=self.atoms_A, atoms_B=target_b, lang=self.lang)
+        self._last_morph_dialog = dlg
+        dlg.exec()
+
     def save_aligned_pdb(self):
         if not self.last_align_result:
             return
         path, _ = QFileDialog.getSaveFileName(self, self.t('btn_save_aligned_pdb'), "aligned_mobile.pdb", "PDB Files (*.pdb)")
         if path:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(format_pdb(self.last_align_result.atoms_b))
-            QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            try:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(format_pdb(self.last_align_result.atoms_b))
+                QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
 
     def save_alignment_tsv(self):
         if not self.last_align_result:
             return
         path, _ = QFileDialog.getSaveFileName(self, self.t('btn_save_align_tsv'), "residue_distances.tsv", "TSV Files (*.tsv *.txt)")
         if path:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(write_alignment_table(self.last_align_result))
-            QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            try:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(write_alignment_table(self.last_align_result))
+                QMessageBox.information(self, self.t('dlg_success'), f"Saved:\n{path}")
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
 
     def render_structures(self, a_A, a_B):
         self.plotter.clear()
@@ -1347,19 +1642,1400 @@ class StructuralAlignmentWindow(BaseAppWindow):
 
 
 # =====================================================================
+# Modül: Eşzamanlı Dizi-Yapı Gezinti Çubuğu (Sequence-Structure Inspector)
+# =====================================================================
+class ResidueCellWidget(QFrame):
+    """Interactive residue tile displaying 1-letter code on top and residue number below."""
+
+    # Secondary structure soft background tones (Helix: Pink, Sheet: Yellow, Coil: Gray)
+    SS_PALETTE = {
+        'H': ('#4a1d3a', '#ec4899', '#fce7f3'),  # Helix: Soft Pink
+        'E': ('#453815', '#eab308', '#fef08a'),  # Sheet: Soft Yellow
+        'C': ('#1e293b', '#64748b', '#e2e8f0'),  # Coil: Soft Gray
+    }
+
+    # Physicochemical soft background tones (Charged, Hydrophobic, Polar, Nucleic)
+    PHYS_PALETTE = {
+        'hydrophobic': ('#3b2a18', '#f59e0b', '#fde68a'),  # Hydrophobic: Warm Amber
+        'charged_pos': ('#172e54', '#3b82f6', '#bfdbfe'),  # Charged (+): Soft Blue
+        'charged_neg': ('#471b24', '#ef4444', '#fecaca'),  # Charged (-): Soft Coral/Red
+        'polar':       ('#13383c', '#14b8a6', '#99f6e4'),  # Polar: Soft Teal/Cyan
+        'nucleic':     ('#2e1d4c', '#a855f7', '#e9d5ff'),  # Nucleic: Soft Purple
+        'other':       ('#1e293b', '#64748b', '#e2e8f0'),
+    }
+
+    CELL_WIDTH = 38
+    CELL_HEIGHT = 46
+
+    def __init__(self, inspector, index: int, res_info: dict, parent=None):
+        super().__init__(parent)
+        self.inspector = inspector
+        self.index = index
+        self.chain = res_info['chain']
+        self.resi = int(res_info['resi'])
+        self.icode = res_info.get('icode', '') or ''
+        self.res_name = res_info['res_name']
+        self.one_letter = res_info['one_letter']
+        self.letter = self.one_letter
+        self.ss = res_info.get('ss', 'C') or 'C'
+        self.phys_class = res_info.get('phys_class', 'other')
+        self.atom_indices = list(res_info.get('atom_indices', []))
+        self.ca_index = int(res_info.get('ca_index', self.atom_indices[0] if self.atom_indices else 0))
+        self.ca_coord = tuple(res_info.get('ca_coord', (0.0, 0.0, 0.0)))
+
+        self.is_selected = False
+        self.is_hovered = False
+        self.is_focused = False
+
+        self.setFixedSize(self.CELL_WIDTH, self.CELL_HEIGHT)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+
+        self.lbl_letter = QLabel(self.one_letter, self)
+        self.lbl_letter.setAlignment(Qt.AlignCenter)
+        self.lbl_letter.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+        resi_text = f"{self.resi}{self.icode}"
+        self.lbl_resi = QLabel(resi_text, self)
+        self.lbl_resi.setAlignment(Qt.AlignCenter)
+        self.lbl_resi.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+        lay.addWidget(self.lbl_letter)
+        lay.addWidget(self.lbl_resi)
+
+        self.setToolTip(f"Chain {self.chain} | {self.res_name} {resi_text} ({self.one_letter}) | SS: {self.ss}")
+        self.update_visual_style()
+
+    def update_visual_style(self, scheme: str | None = None):
+        if scheme is None and self.inspector is not None:
+            scheme = self.inspector.color_scheme
+        if scheme == 'physicochemical':
+            bg, border, fg = self.PHYS_PALETTE.get(self.phys_class, self.PHYS_PALETTE['other'])
+        else:
+            bg, border, fg = self.SS_PALETTE.get(self.ss, self.SS_PALETTE['C'])
+
+        border_width = 1
+        if self.is_selected and (self.is_hovered or self.is_focused):
+            border = '#38bdf8'
+            bg = '#701a75'
+            fg = '#ffffff'
+            border_width = 2
+        elif self.is_selected:
+            border = '#f43f5e'
+            bg = '#581c87'
+            fg = '#ffffff'
+            border_width = 2
+        elif self.is_hovered or self.is_focused:
+            border = '#38bdf8'
+            border_width = 2
+
+        self.setStyleSheet(
+            f"ResidueCellWidget {{ background-color: {bg}; border: {border_width}px solid {border}; border-radius: 6px; }}"
+        )
+        self.lbl_letter.setStyleSheet(
+            f"color: {fg}; font-size: 13px; font-weight: 800; background: transparent; border: none;"
+        )
+        self.lbl_resi.setStyleSheet(
+            "color: #cbd5e1; font-size: 9px; font-weight: 600; background: transparent; border: none;"
+        )
+
+    def set_selected(self, state: bool):
+        if self.is_selected != state:
+            self.is_selected = state
+            self.update_visual_style()
+
+    def set_focused(self, state: bool):
+        if self.is_focused != state:
+            self.is_focused = state
+            self.update_visual_style()
+
+    def click(self, additive: bool = False):
+        if self.inspector is not None:
+            self.inspector.select_cell(self.index, additive=additive)
+
+    def enterEvent(self, event):
+        self.is_hovered = True
+        self.update_visual_style()
+        if self.inspector is not None:
+            self.inspector.on_cell_hover_enter(self)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.is_hovered = False
+        self.update_visual_style()
+        if self.inspector is not None:
+            self.inspector.on_cell_hover_leave(self)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.inspector is not None:
+            self.inspector.on_cell_mouse_press(self, event)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (event.buttons() & Qt.LeftButton) and self.inspector is not None:
+            self.inspector.on_cell_mouse_move(self, event)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.inspector is not None:
+            self.inspector.on_cell_mouse_release(self, event)
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.inspector is not None:
+            self.inspector.on_cell_double_click(self, event)
+        super().mouseDoubleClickEvent(event)
+
+
+class SequenceInspectorWidget(QGroupBox):
+    """Bidirectional Sequence-Structure Inspector bar with chain tabs, horizontal scroll,
+    hover highlighting, click/double-click selection, and mouse range dragging.
+    """
+
+    def __init__(self, viewer_window, parent=None):
+        super().__init__(parent)
+        self.viewer = viewer_window
+        self.lang = getattr(viewer_window, 'lang', 'en') if viewer_window is not None else 'en'
+        self.chain_data: dict[str, list[dict]] = {}
+        self.current_chain: str = ""
+        self.cells: list[ResidueCellWidget] = []
+        self.cell_by_key: dict[tuple[str, int, str], ResidueCellWidget] = {}
+        self.color_scheme: str = 'ss'  # 'ss' | 'physicochemical'
+        self.focused_cell_index: int | None = None
+
+        self._drag_start_idx: int | None = None
+        self._drag_end_idx: int | None = None
+        self._is_dragging: bool = False
+
+        self._setup_ui()
+        self.update_language(self.lang)
+
+    def t(self, key, **kwargs):
+        if self.viewer is not None and hasattr(self.viewer, 't'):
+            return self.viewer.t(key, **kwargs)
+        txt = TRANSLATIONS.get(self.lang, TRANSLATIONS['en']).get(key, key)
+        return txt.format(**kwargs) if kwargs and isinstance(txt, str) else txt
+
+    def _setup_ui(self):
+        self.setMaximumHeight(130)
+        self.setMinimumHeight(108)
+        main_lay = QVBoxLayout(self)
+        main_lay.setContentsMargins(10, 8, 10, 6)
+        main_lay.setSpacing(4)
+
+        # Top header bar: Chain tabs + Color scheme selector + Info label
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(8)
+
+        self.tab_chains = QTabBar(self)
+        self.chain_tabs = self.tab_chains
+        self.tab_chains.setExpanding(False)
+        self.tab_chains.setDrawBase(False)
+        self.tab_chains.setStyleSheet(
+            "QTabBar::tab { background: #152238; color: #a7b5c9; border: 1px solid #314158; "
+            "border-radius: 6px; padding: 3px 10px; margin-right: 4px; font-weight: 700; font-size: 11px; } "
+            "QTabBar::tab:selected { background: #1d2d49; color: #8de5b8; border-color: #8de5b8; }"
+        )
+        self.tab_chains.currentChanged.connect(self._on_chain_tab_changed)
+        header_row.addWidget(self.tab_chains)
+
+        header_row.addStretch(1)
+
+        self.lbl_seq_info = QLabel(self)
+        self.lbl_seq_info.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
+        header_row.addWidget(self.lbl_seq_info)
+
+        self.lbl_color_mode = QLabel(self)
+        self.lbl_color_mode.setStyleSheet("color: #cbd5e1; font-size: 11px;")
+        header_row.addWidget(self.lbl_color_mode)
+
+        self.combo_seq_color = QComboBox(self)
+        self.combo_seq_color.setFixedHeight(24)
+        self.combo_seq_color.setStyleSheet(
+            "QComboBox { padding: 2px 8px; font-size: 11px; border-radius: 6px; }"
+        )
+        self.combo_seq_color.currentIndexChanged.connect(self._on_color_mode_changed)
+        header_row.addWidget(self.combo_seq_color)
+
+        main_lay.addLayout(header_row)
+
+        # Horizontal scrollable sequence strip
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll_area.setFixedHeight(62)
+
+        self.seq_container = QWidget()
+        self.seq_layout = QHBoxLayout(self.seq_container)
+        self.seq_layout.setContentsMargins(6, 4, 6, 4)
+        self.seq_layout.setSpacing(4)
+        self.seq_layout.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.scroll_area.setWidget(self.seq_container)
+
+        main_lay.addWidget(self.scroll_area)
+
+    def update_language(self, lang: str | None = None):
+        if lang is not None:
+            self.lang = lang
+        elif self.viewer is not None:
+            self.lang = self.viewer.lang
+
+        self.setTitle(self.t('seq_inspector_title'))
+        self.lbl_color_mode.setText(self.t('seq_color_label'))
+
+        cur_c = max(0, self.combo_seq_color.currentIndex())
+        self.combo_seq_color.blockSignals(True)
+        self.combo_seq_color.clear()
+        self.combo_seq_color.addItems(TRANSLATIONS.get(self.lang, TRANSLATIONS['en'])['seq_color_modes'])
+        self.combo_seq_color.setCurrentIndex(cur_c)
+        self.combo_seq_color.blockSignals(False)
+
+        for i in range(self.tab_chains.count()):
+            ch = self.tab_chains.tabData(i)
+            if ch and ch in self.chain_data:
+                self.tab_chains.setTabText(i, self.t('seq_chain_tab', chain=ch, count=len(self.chain_data[ch])))
+
+        if not self.chain_data:
+            self.lbl_seq_info.setText(self.t('seq_empty'))
+        else:
+            self._update_selection_summary_label()
+
+    def _on_color_mode_changed(self, idx: int):
+        self.color_scheme = 'physicochemical' if idx == 1 else 'ss'
+        for cell in self.cells:
+            cell.update_visual_style(self.color_scheme)
+
+    def set_color_scheme(self, scheme: str):
+        self.color_scheme = 'physicochemical' if scheme == 'physicochemical' else 'ss'
+        self.combo_seq_color.blockSignals(True)
+        self.combo_seq_color.setCurrentIndex(1 if self.color_scheme == 'physicochemical' else 0)
+        self.combo_seq_color.blockSignals(False)
+        for cell in self.cells:
+            cell.update_visual_style(self.color_scheme)
+
+    def load_atoms(self, atoms: list[dict]):
+        """Populate chain tabs and sequence strip from parsed structure atoms."""
+        self.chain_data = extract_chain_residues(atoms)
+        self.focused_cell_index = None
+        self._drag_start_idx = None
+        self._drag_end_idx = None
+        self._is_dragging = False
+
+        self.tab_chains.blockSignals(True)
+        while self.tab_chains.count() > 0:
+            self.tab_chains.removeTab(0)
+
+        chains = list(self.chain_data.keys())
+        for ch in chains:
+            tab_idx = self.tab_chains.addTab(
+                self.t('seq_chain_tab', chain=ch, count=len(self.chain_data[ch]))
+            )
+            self.tab_chains.setTabData(tab_idx, ch)
+        self.tab_chains.blockSignals(False)
+
+        if chains:
+            self.current_chain = chains[0]
+            self.tab_chains.setCurrentIndex(0)
+            self._rebuild_chain_strip(self.current_chain)
+        else:
+            self.current_chain = ""
+            self._clear_strip()
+            self.lbl_seq_info.setText(self.t('seq_empty'))
+
+    def _clear_strip(self):
+        self.cells.clear()
+        self.cell_by_key.clear()
+        while self.seq_layout.count():
+            item = self.seq_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+    def _rebuild_chain_strip(self, chain_id: str):
+        self._clear_strip()
+        residues = self.chain_data.get(chain_id, [])
+        step = ResidueCellWidget.CELL_WIDTH + self.seq_layout.spacing()
+        margin_left = 6
+        for idx, res_info in enumerate(residues):
+            cell = ResidueCellWidget(self, idx, res_info, self.seq_container)
+            cell.update_visual_style(self.color_scheme)
+            # Explicitly set deterministic geometry so headless/offscreen tests have exact x-coordinates immediately
+            cell.setGeometry(margin_left + idx * step, 4, ResidueCellWidget.CELL_WIDTH, ResidueCellWidget.CELL_HEIGHT)
+            self.seq_layout.addWidget(cell)
+            self.cells.append(cell)
+            self.cell_by_key[(chain_id, int(res_info['resi']), res_info.get('icode', '') or '')] = cell
+
+        total_w = margin_left * 2 + max(0, len(self.cells) * step)
+        self.seq_container.setMinimumWidth(total_w)
+        self.seq_container.resize(max(total_w, self.scroll_area.viewport().width()), 56)
+        self.seq_layout.activate()
+
+        hbar = self.scroll_area.horizontalScrollBar()
+        vp_w = max(200, self.scroll_area.viewport().width())
+        if total_w > vp_w and hbar.maximum() < total_w - vp_w:
+            hbar.setRange(0, total_w - vp_w)
+        hbar.setValue(0)
+
+        if self.viewer is not None:
+            self.sync_selection_from_indices(self.viewer.selected_indices)
+        self._update_selection_summary_label()
+
+    def _on_chain_tab_changed(self, tab_idx: int):
+        if tab_idx < 0:
+            return
+        ch = self.tab_chains.tabData(tab_idx)
+        if ch and ch != self.current_chain:
+            self.current_chain = ch
+            self._rebuild_chain_strip(ch)
+
+    def set_active_chain(self, chain_id: str):
+        for i in range(self.tab_chains.count()):
+            if self.tab_chains.tabData(i) == chain_id:
+                if self.tab_chains.currentIndex() != i:
+                    self.tab_chains.setCurrentIndex(i)
+                elif self.current_chain != chain_id:
+                    self.current_chain = chain_id
+                    self._rebuild_chain_strip(chain_id)
+                return
+
+    def get_sequence_string(self, chain_id: str | None = None) -> str:
+        ch = chain_id or self.current_chain
+        if ch == self.current_chain and self.cells:
+            return "".join(c.one_letter for c in self.cells)
+        return "".join(r['one_letter'] for r in self.chain_data.get(ch, []))
+
+    def get_residue_numbers(self, chain_id: str | None = None) -> list[int]:
+        ch = chain_id or self.current_chain
+        if ch == self.current_chain and self.cells:
+            return [c.resi for c in self.cells]
+        return [int(r['resi']) for r in self.chain_data.get(ch, [])]
+
+    def on_cell_hover_enter(self, cell: ResidueCellWidget):
+        ss_map = {
+            'H': self.t('seq_ss_helix'),
+            'E': self.t('seq_ss_sheet'),
+            'C': self.t('seq_ss_coil'),
+        }
+        phys_map = {
+            'hydrophobic': self.t('seq_phys_hydrophobic'),
+            'charged_pos': self.t('seq_phys_charged_pos'),
+            'charged_neg': self.t('seq_phys_charged_neg'),
+            'polar': self.t('seq_phys_polar'),
+            'nucleic': self.t('seq_phys_nucleic'),
+            'other': self.t('seq_phys_other'),
+        }
+        self.lbl_seq_info.setText(
+            self.t(
+                'seq_info_hover',
+                chain=cell.chain,
+                resn=cell.res_name,
+                resi=f"{cell.resi}{cell.icode}",
+                letter=cell.one_letter,
+                ss=ss_map.get(cell.ss, cell.ss),
+                phys=phys_map.get(cell.phys_class, cell.phys_class),
+            )
+        )
+        if self.viewer is not None:
+            self.viewer.show_residue_hover_highlight(cell.ca_index)
+
+    def on_cell_hover_leave(self, cell: ResidueCellWidget):
+        if self.viewer is not None:
+            self.viewer.clear_residue_hover_highlight()
+        self._update_selection_summary_label()
+
+    def on_cell_mouse_press(self, cell: ResidueCellWidget, event):
+        self._drag_start_idx = cell.index
+        self._drag_end_idx = cell.index
+        self._is_dragging = True
+        additive = bool(event.modifiers() & Qt.ControlModifier)
+        if bool(event.modifiers() & Qt.ShiftModifier) and self.focused_cell_index is not None:
+            self.select_residue_range(self.focused_cell_index, cell.index, additive=additive)
+        else:
+            self.select_cell(cell.index, additive=additive)
+
+    def on_cell_mouse_move(self, cell: ResidueCellWidget, event):
+        if not self._is_dragging or self._drag_start_idx is None or not self.cells:
+            return
+        try:
+            global_pt = event.globalPosition().toPoint()
+        except AttributeError:
+            global_pt = event.globalPos()
+        local_pt = self.seq_container.mapFromGlobal(global_pt)
+        target_idx = self._cell_index_at_x(local_pt.x())
+        if target_idx is not None and target_idx != self._drag_end_idx:
+            self._drag_end_idx = target_idx
+            self.select_residue_range(self._drag_start_idx, target_idx, additive=False)
+
+    def on_cell_mouse_release(self, cell: ResidueCellWidget, event):
+        if self._is_dragging and self._drag_start_idx is not None:
+            try:
+                global_pt = event.globalPosition().toPoint()
+            except AttributeError:
+                global_pt = event.globalPos()
+            local_pt = self.seq_container.mapFromGlobal(global_pt)
+            target_idx = self._cell_index_at_x(local_pt.x())
+            if target_idx is not None and target_idx != self._drag_start_idx:
+                self.select_residue_range(self._drag_start_idx, target_idx, additive=False)
+        self._is_dragging = False
+        self._drag_start_idx = None
+        self._drag_end_idx = None
+
+    def on_cell_double_click(self, cell: ResidueCellWidget, event):
+        self.select_cell(cell.index, additive=False, zoom=True)
+
+    def _cell_index_at_x(self, x_pos: int) -> int | None:
+        if not self.cells:
+            return None
+        best_idx = 0
+        best_dist = float('inf')
+        for idx, c in enumerate(self.cells):
+            cx = c.x() + c.width() // 2
+            d = abs(x_pos - cx)
+            if d < best_dist:
+                best_dist = d
+                best_idx = idx
+        return best_idx
+
+    def select_cell(self, index: int, additive: bool = False, zoom: bool = False):
+        if not (0 <= index < len(self.cells)):
+            return
+        cell = self.cells[index]
+        self.focused_cell_index = index
+        for i, c in enumerate(self.cells):
+            c.set_focused(i == index)
+        cmd = f"resi {cell.resi} and chain {cell.chain}"
+        if self.viewer is not None:
+            self.viewer.select_from_sequence_inspector(
+                cell.atom_indices, cmd, additive=additive, zoom=zoom
+            )
+
+    def select_residue_range(self, start_idx: int, end_idx: int, additive: bool = False):
+        if not self.cells:
+            return
+        lo = max(0, min(start_idx, end_idx))
+        hi = min(len(self.cells) - 1, max(start_idx, end_idx))
+        selected_cells = self.cells[lo:hi + 1]
+        if not selected_cells:
+            return
+        self.focused_cell_index = end_idx
+        atom_indices = []
+        for c in selected_cells:
+            atom_indices.extend(c.atom_indices)
+        chain = selected_cells[0].chain
+        r_start = selected_cells[0].resi
+        r_end = selected_cells[-1].resi
+        if r_start <= r_end and r_start >= 0:
+            cmd = f"resi {r_start}-{r_end} and chain {chain}"
+        else:
+            resi_list = ",".join(str(c.resi) for c in selected_cells)
+            cmd = f"resi {resi_list} and chain {chain}"
+        if self.viewer is not None:
+            self.viewer.select_from_sequence_inspector(
+                atom_indices, cmd, additive=additive, zoom=False
+            )
+
+    def sync_selection_from_indices(self, selected_atom_indices: set[int]):
+        for cell in self.cells:
+            has_sel = any(idx in selected_atom_indices for idx in cell.atom_indices)
+            cell.set_selected(has_sel)
+        self._update_selection_summary_label()
+
+    def _update_selection_summary_label(self):
+        if not self.cells:
+            self.lbl_seq_info.setText(self.t('seq_empty'))
+            return
+        sel_res = sum(1 for c in self.cells if c.is_selected)
+        sel_atoms = len(self.viewer.selected_indices) if self.viewer is not None else 0
+        self.lbl_seq_info.setText(self.t('seq_info_selected', count=sel_res, atoms=sel_atoms))
+
+    def scroll_to_residue(self, chain: str, resi: int, icode: str = "") -> ResidueCellWidget | None:
+        """Locate residue in sequence strip, switch chain tab if needed, scroll horizontally,
+        and highlight the corresponding cell.
+        """
+        if chain in self.chain_data and chain != self.current_chain:
+            self.set_active_chain(chain)
+
+        key = (chain, int(resi), icode or "")
+        cell = self.cell_by_key.get(key)
+        if cell is None:
+            for c in self.cells:
+                if c.resi == int(resi):
+                    cell = c
+                    break
+        if cell is None:
+            return None
+
+        self.focused_cell_index = cell.index
+        for c in self.cells:
+            c.set_focused(c is cell)
+
+        self.seq_layout.activate()
+        step = ResidueCellWidget.CELL_WIDTH + self.seq_layout.spacing()
+        target_x = cell.x() if cell.x() > 0 else (6 + cell.index * step)
+
+        self.scroll_area.ensureWidgetVisible(cell, 50, 0)
+
+        # Ensure deterministic scroll bar position even in headless / unshown widgets
+        hbar = self.scroll_area.horizontalScrollBar()
+        total_w = max(self.seq_container.width(), 12 + len(self.cells) * step)
+        vp_w = self.scroll_area.viewport().width()
+        if vp_w <= 100 or vp_w >= total_w:
+            vp_w = min(400, max(120, total_w // 2))
+        max_scroll = max(0, total_w - vp_w)
+        if hbar.maximum() < max_scroll:
+            hbar.setRange(0, max_scroll)
+        desired_val = max(0, min(max_scroll, target_x - vp_w // 2 + cell.width() // 2))
+        if cell.index > 0 and desired_val == 0 and max_scroll > 0 and target_x > 0:
+            desired_val = min(max_scroll, target_x)
+        hbar.setValue(desired_val)
+        return cell
+
+
+# =====================================================================
+# Modül: 2B Ligand Etkileşim Haritası Diyaloğu (PoseView / SVG)
+# =====================================================================
+class LigandDiagramDialog(QDialog):
+    """Interactive 2D Ligand Interaction Diagram (PoseView style) dialog with
+    QSvgWidget rendering and publication-grade SVG / 300 DPI PNG export.
+    """
+
+    def __init__(self, parent=None, atoms: list[dict] | None = None, lang: str | None = None, cutoff: float = 4.0):
+        super().__init__(parent)
+        if atoms is None and parent is not None and hasattr(parent, 'atoms'):
+            atoms = parent.atoms
+        if lang is None:
+            lang = getattr(parent, 'lang', 'en') if parent is not None else 'en'
+        self.atoms = list(atoms) if atoms else []
+        self.lang = lang if lang in TRANSLATIONS else 'en'
+        self.ligands = list_structure_ligands(self.atoms, include_inorganic=True)
+        self.svg_content = ""
+        self.current_analysis = None
+
+        self.setWindowTitle(self.t('interaction_2d_title'))
+        self.resize(960, 760)
+        self._setup_ui(cutoff)
+        self.refresh_diagram()
+
+    def t(self, key: str, **kwargs) -> str:
+        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['en']).get(key, key)
+        return text.format(**kwargs) if kwargs else text
+
+    def _setup_ui(self, cutoff: float):
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
+
+        # Top control bar
+        top_bar = QHBoxLayout()
+        self.lbl_ligand = QLabel(self.t('lbl_select_ligand'))
+        self.combo_ligand = QComboBox()
+        for lig in self.ligands:
+            self.combo_ligand.addItem(lig['label'], userData=lig)
+        self.combo_ligand.currentIndexChanged.connect(self.refresh_diagram)
+        top_bar.addWidget(self.lbl_ligand)
+        top_bar.addWidget(self.combo_ligand, 1)
+
+        self.lbl_cutoff = QLabel(self.t('lbl_pocket_cutoff'))
+        self.spin_cutoff = QDoubleSpinBox()
+        self.spin_cutoff.setRange(2.5, 6.0)
+        self.spin_cutoff.setSingleStep(0.2)
+        self.spin_cutoff.setDecimals(1)
+        self.spin_cutoff.setValue(float(cutoff))
+        self.spin_cutoff.valueChanged.connect(self.refresh_diagram)
+        top_bar.addWidget(self.lbl_cutoff)
+        top_bar.addWidget(self.spin_cutoff)
+
+        self.chk_dark = QCheckBox(self.t('chk_diagram_dark'))
+        self.chk_dark.setChecked(False)
+        self.chk_dark.stateChanged.connect(self.refresh_diagram)
+        top_bar.addWidget(self.chk_dark)
+        lay.addLayout(top_bar)
+
+        # Center SVG Vector Viewport
+        self.svg_widget = QSvgWidget(self)
+        self.svg_widget.setMinimumSize(760, 560)
+        lay.addWidget(self.svg_widget, 1)
+
+        # Bottom Export Bar
+        bot_bar = QHBoxLayout()
+        bot_bar.addStretch()
+        self.btn_save_svg = QPushButton(self.t('btn_save_svg_2d'))
+        self.btn_save_svg.clicked.connect(lambda: self.save_svg())
+        self.btn_save_png = QPushButton(self.t('btn_save_png_2d'))
+        self.btn_save_png.clicked.connect(lambda: self.save_png())
+        bot_bar.addWidget(self.btn_save_svg)
+        bot_bar.addWidget(self.btn_save_png)
+        lay.addLayout(bot_bar)
+
+    def refresh_diagram(self, *_):
+        lig_chain, lig_resi, lig_name = None, None, None
+        idx = self.combo_ligand.currentIndex()
+        if 0 <= idx < len(self.ligands):
+            sel = self.ligands[idx]
+            lig_chain = sel['chain']
+            lig_resi = sel['resi']
+            lig_name = sel['res_name']
+
+        cutoff = float(self.spin_cutoff.value())
+        dark_mode = bool(self.chk_dark.isChecked())
+
+        self.current_analysis = analyze_ligand_interactions(
+            self.atoms,
+            ligand_chain=lig_chain,
+            ligand_resi=lig_resi,
+            ligand_name=lig_name,
+            cutoff=cutoff,
+        )
+        self.svg_content = generate_interaction_svg(
+            self.current_analysis,
+            cutoff=cutoff,
+            width=920,
+            height=700,
+            dark_mode=dark_mode,
+        )
+        self.svg_widget.load(QByteArray(self.svg_content.encode('utf-8')))
+
+    def save_svg(self, filepath: str | None = None) -> str | None:
+        if not filepath:
+            filepath, _ = QFileDialog.getSaveFileName(
+                self,
+                self.t('btn_save_svg_2d'),
+                "ligand_interaction_2d.svg",
+                "SVG Vector Graphics (*.svg)",
+            )
+        if not filepath:
+            return None
+        if not filepath.lower().endswith(".svg"):
+            filepath += ".svg"
+        try:
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(self.svg_content)
+        except OSError as e:
+            QMessageBox.critical(self, self.t('dlg_error'), str(e))
+            return None
+        return filepath
+
+    def save_png(self, filepath: str | None = None, dpi: int = 300) -> str | None:
+        if not filepath:
+            filepath, _ = QFileDialog.getSaveFileName(
+                self,
+                self.t('btn_save_png_2d'),
+                "ligand_interaction_2d_300dpi.png",
+                "PNG Image (*.png)",
+            )
+        if not filepath:
+            return None
+        if not filepath.lower().endswith(".png"):
+            filepath += ".png"
+
+        renderer = QSvgRenderer(QByteArray(self.svg_content.encode("utf-8")))
+        scale_factor = max(1.0, float(dpi) / 96.0)
+        w_px = int(round(920 * scale_factor))
+        h_px = int(round(700 * scale_factor))
+
+        image = QImage(w_px, h_px, QImage.Format_ARGB32)
+        dpm = int(round(dpi / 0.0254))
+        image.setDotsPerMeterX(dpm)
+        image.setDotsPerMeterY(dpm)
+        image.fill(Qt.white if not self.chk_dark.isChecked() else Qt.black)
+
+        painter = QPainter(image)
+        renderer.render(painter)
+        painter.end()
+        if not image.save(filepath, "PNG"):
+            QMessageBox.critical(self, self.t('dlg_error'), f"Could not save PNG:\n{filepath}")
+            return None
+        return filepath
+
+
+# =====================================================================
+# Modül: SMILES ile 3B Molekül / Ligand Giriş Diyalogu
+# =====================================================================
+class SmilesInputDialog(QDialog):
+    """Dialog for inputting or selecting a SMILES string and generating an optimized 3D ligand."""
+
+    def __init__(self, parent=None, lang: str | None = None, has_protein: bool = False):
+        super().__init__(parent)
+        self.parent_viewer = parent
+        if lang is None:
+            lang = getattr(parent, 'lang', 'tr') if parent is not None else 'tr'
+        self.lang = lang if lang in TRANSLATIONS else 'tr'
+        self.has_protein = has_protein
+        self.generated_atoms = []
+
+        self.setWindowTitle(self.t('smiles_dialog_title'))
+        self.setMinimumWidth(560)
+        self._setup_ui()
+
+    def t(self, key: str, **kwargs) -> str:
+        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['tr']).get(key, key)
+        return text.format(**kwargs) if kwargs else text
+
+    def _setup_ui(self):
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+        lay.setContentsMargins(16, 16, 16, 16)
+
+        # Template dropdown
+        lbl_temp = QLabel(f"<b>{self.t('smiles_lbl_template')}</b>")
+        lay.addWidget(lbl_temp)
+
+        self.combo_template = QComboBox()
+        self.combo_template.addItem(self.t('smiles_template_custom'), userData="")
+        for name, smi in SMILES_TEMPLATES.items():
+            self.combo_template.addItem(f"{name} ({smi})", userData=smi)
+        self.combo_template.currentIndexChanged.connect(self._on_template_changed)
+        lay.addWidget(self.combo_template)
+
+        # SMILES Input
+        lbl_smi = QLabel(f"<b>{self.t('smiles_lbl_input')}</b>")
+        lay.addWidget(lbl_smi)
+
+        self.txt_smiles = QLineEdit()
+        self.txt_smiles.setPlaceholderText(self.t('smiles_placeholder'))
+        self.txt_smiles.setText(SMILES_TEMPLATES.get('Aspirin', 'CC(=O)Oc1ccccc1C(=O)O'))
+        self.combo_template.setCurrentIndex(1)  # Default Aspirin
+        lay.addWidget(self.txt_smiles)
+
+        # Name and placement options
+        row_opt = QHBoxLayout()
+        lbl_name = QLabel(f"<b>{self.t('smiles_lbl_name')}</b>")
+        row_opt.addWidget(lbl_name)
+        self.txt_name = QLineEdit("ASP")
+        self.txt_name.setMaximumWidth(80)
+        row_opt.addWidget(self.txt_name)
+        row_opt.addStretch()
+        lay.addLayout(row_opt)
+
+        self.chk_place_protein = QCheckBox(
+            self.t('smiles_place_protein') if self.has_protein else self.t('smiles_place_origin')
+        )
+        self.chk_place_protein.setChecked(True)
+        lay.addWidget(self.chk_place_protein)
+
+        # Action Buttons
+        row_btn = QHBoxLayout()
+        row_btn.addStretch()
+        cancel_txt = "İptal" if self.lang == 'tr' else "Cancel"
+        self.btn_cancel = QPushButton(cancel_txt)
+        self.btn_cancel.clicked.connect(self.reject)
+        row_btn.addWidget(self.btn_cancel)
+
+        self.btn_generate = QPushButton(self.t('btn_generate_3d'))
+        self.btn_generate.setDefault(True)
+        self.btn_generate.clicked.connect(self.generate_molecule)
+        row_btn.addWidget(self.btn_generate)
+        lay.addLayout(row_btn)
+
+    def _on_template_changed(self, idx: int):
+        smi = self.combo_template.currentData()
+        if smi:
+            self.txt_smiles.setText(smi)
+            text = self.combo_template.currentText().split(' ')[0]
+            code_map = {'Aspirin': 'ASP', 'Kafein': 'CAF', 'Parasetamol': 'TYL', 'İbuprofen': 'IBU', 'ATP': 'ATP', 'Benzen': 'BNZ', 'Bütan': 'BUT'}
+            self.txt_name.setText(code_map.get(text, 'LIG'))
+
+    def generate_molecule(self):
+        smiles = self.txt_smiles.text().strip()
+        if not smiles:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('smiles_err_empty'))
+            return
+
+        res_name = self.txt_name.text().strip() or "LIG"
+        center = None
+        if self.chk_place_protein.isChecked() and self.has_protein and self.parent_viewer is not None:
+            if self.parent_viewer.selected_indices and len(self.parent_viewer.selected_indices) > 0:
+                coords = np.array([
+                    [self.parent_viewer.atoms[i]['x'], self.parent_viewer.atoms[i]['y'], self.parent_viewer.atoms[i]['z']]
+                    for i in self.parent_viewer.selected_indices if i < len(self.parent_viewer.atoms)
+                ])
+                if len(coords) > 0:
+                    center = np.mean(coords, axis=0)
+            if center is None and self.parent_viewer.atoms:
+                coords = np.array([[a['x'], a['y'], a['z']] for a in self.parent_viewer.atoms])
+                center = np.mean(coords, axis=0)
+
+        try:
+            atoms = build_ligand_from_smiles(smiles, res_name=res_name, center=center)
+        except SMILESParseError as e:
+            QMessageBox.warning(self, self.t('smiles_err_title'), f"SMILES Ayrıştırma Hatası:\n{e}")
+            return
+        except Exception as e:
+            QMessageBox.warning(self, self.t('smiles_err_title'), f"3B Model Üretim Hatası:\n{e}")
+            return
+
+        self.generated_atoms = atoms
+        self.accept()
+
+
+# =====================================================================
+# Modül: Konformasyonel Geçiş ve Morfoloji Sihirbazı (MorphDialog)
+# =====================================================================
+class MorphDialog(QDialog):
+    """Conformational Transition and Morphing Wizard dialog."""
+
+    def __init__(self, parent=None, atoms_A=None, atoms_B=None, lang: str | None = None):
+        super().__init__(parent)
+        self.parent_viewer = parent
+        if lang is None:
+            lang = getattr(parent, 'lang', 'tr') if parent is not None else 'tr'
+        self.lang = lang if lang in TRANSLATIONS else 'tr'
+
+        self.atoms_A = list(atoms_A) if atoms_A else []
+        self.atoms_B = list(atoms_B) if atoms_B else []
+        self.label_A = "Structure A" if self.atoms_A else ""
+        self.label_B = "Structure B" if self.atoms_B else ""
+        self.morph_result: MorphResult | None = None
+        self._fetch_worker_A = None
+        self._fetch_worker_B = None
+
+        self.setWindowTitle(self.t('morph_dialog_title'))
+        self.setMinimumWidth(640)
+        self._setup_ui()
+        self._update_status_display()
+
+    def t(self, key: str, **kwargs) -> str:
+        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['tr']).get(key, key)
+        return text.format(**kwargs) if kwargs else text
+
+    def closeEvent(self, event):
+        for w_attr in ('_fetch_worker_A', '_fetch_worker_B'):
+            w = getattr(self, w_attr, None)
+            if w is not None and w.isRunning():
+                w.cancel()
+                w.wait(1000)
+        super().closeEvent(event)
+
+    def _setup_ui(self):
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+        lay.setContentsMargins(16, 16, 16, 16)
+
+        # Group A: Initial Structure
+        self.grp_a = QGroupBox(self.t('morph_grp_a'))
+        lay_a = QVBoxLayout(self.grp_a)
+        row_a_top = QHBoxLayout()
+        self.txt_pdb_a = QLineEdit()
+        self.txt_pdb_a.setPlaceholderText(self.t('pdb_placeholder'))
+        self.txt_pdb_a.returnPressed.connect(lambda: self._fetch_pdb('A'))
+        self.btn_fetch_a = QPushButton(self.t('btn_fetch'))
+        self.btn_fetch_a.clicked.connect(lambda: self._fetch_pdb('A'))
+        self.btn_file_a = QPushButton(self.t('btn_file'))
+        self.btn_file_a.clicked.connect(lambda: self._open_file('A'))
+        row_a_top.addWidget(self.txt_pdb_a, 1)
+        row_a_top.addWidget(self.btn_fetch_a)
+        row_a_top.addWidget(self.btn_file_a)
+        lay_a.addLayout(row_a_top)
+
+        row_a_bot = QHBoxLayout()
+        self.lbl_status_a = QLabel(self.t('status_empty'))
+        self.lbl_status_a.setStyleSheet("color: #8992a0; font-size: 11px;")
+        row_a_bot.addWidget(self.lbl_status_a, 1)
+
+        has_viewer_atoms = (
+            self.parent_viewer is not None
+            and hasattr(self.parent_viewer, 'atoms')
+            and bool(self.parent_viewer.atoms)
+        )
+        if has_viewer_atoms:
+            self.btn_use_active_a = QPushButton(self.t('morph_btn_use_active'))
+            self.btn_use_active_a.clicked.connect(self._use_active_for_a)
+            row_a_bot.addWidget(self.btn_use_active_a)
+        lay_a.addLayout(row_a_bot)
+        lay.addWidget(self.grp_a)
+
+        # Group B: Target Structure
+        self.grp_b = QGroupBox(self.t('morph_grp_b'))
+        lay_b = QVBoxLayout(self.grp_b)
+        row_b_top = QHBoxLayout()
+        self.txt_pdb_b = QLineEdit()
+        self.txt_pdb_b.setPlaceholderText(self.t('pdb_placeholder'))
+        self.txt_pdb_b.returnPressed.connect(lambda: self._fetch_pdb('B'))
+        self.btn_fetch_b = QPushButton(self.t('btn_fetch'))
+        self.btn_fetch_b.clicked.connect(lambda: self._fetch_pdb('B'))
+        self.btn_file_b = QPushButton(self.t('btn_file'))
+        self.btn_file_b.clicked.connect(lambda: self._open_file('B'))
+        row_b_top.addWidget(self.txt_pdb_b, 1)
+        row_b_top.addWidget(self.btn_fetch_b)
+        row_b_top.addWidget(self.btn_file_b)
+        lay_b.addLayout(row_b_top)
+
+        self.lbl_status_b = QLabel(self.t('status_empty'))
+        self.lbl_status_b.setStyleSheet("color: #8992a0; font-size: 11px;")
+        lay_b.addWidget(self.lbl_status_b)
+        lay.addWidget(self.grp_b)
+
+        # Group Parameters
+        self.grp_params = QGroupBox(self.t('morph_grp_params'))
+        lay_params = QVBoxLayout(self.grp_params)
+
+        row_p1 = QHBoxLayout()
+        lbl_frames = QLabel(self.t('morph_lbl_frames'))
+        self.spin_frames = QSpinBox()
+        self.spin_frames.setRange(5, 120)
+        self.spin_frames.setValue(30)
+        self.spin_frames.setFixedWidth(70)
+
+        lbl_loop = QLabel(self.t('morph_lbl_loop'))
+        self.combo_loop = QComboBox()
+        self.combo_loop.addItem(self.t('morph_loop_oneway'), userData='one_way')
+        self.combo_loop.addItem(self.t('morph_loop_bounce'), userData='bounce')
+
+        row_p1.addWidget(lbl_frames)
+        row_p1.addWidget(self.spin_frames)
+        row_p1.addSpacing(16)
+        row_p1.addWidget(lbl_loop)
+        row_p1.addWidget(self.combo_loop, 1)
+        lay_params.addLayout(row_p1)
+
+        row_p2 = QHBoxLayout()
+        lbl_pacing = QLabel(self.t('morph_lbl_pacing'))
+        self.combo_pacing = QComboBox()
+        self.combo_pacing.addItem(self.t('morph_pacing_sinusoidal'), userData='sinusoidal')
+        self.combo_pacing.addItem(self.t('morph_pacing_linear'), userData='linear')
+
+        lbl_filter = QLabel(self.t('morph_lbl_filter'))
+        self.combo_filter = QComboBox()
+        self.combo_filter.addItem(self.t('morph_filter_auto'), userData='auto')
+        self.combo_filter.addItem(self.t('morph_filter_backbone'), userData='backbone')
+
+        row_p2.addWidget(lbl_pacing)
+        row_p2.addWidget(self.combo_pacing, 1)
+        row_p2.addSpacing(16)
+        row_p2.addWidget(lbl_filter)
+        row_p2.addWidget(self.combo_filter, 1)
+        lay_params.addLayout(row_p2)
+
+        row_p3 = QHBoxLayout()
+        self.chk_pre_align = QCheckBox(self.t('morph_chk_prealign'))
+        self.chk_pre_align.setChecked(True)
+        self.chk_relax = QCheckBox(self.t('morph_chk_relax'))
+        self.chk_relax.setChecked(True)
+        row_p3.addWidget(self.chk_pre_align)
+        row_p3.addWidget(self.chk_relax)
+        lay_params.addLayout(row_p3)
+
+        lay.addWidget(self.grp_params)
+
+        # Status & Metrics
+        self.lbl_summary = QLabel(self.t('morph_summary_empty'))
+        self.lbl_summary.setStyleSheet("color: #7ee787; font-weight: bold; font-size: 12px; padding: 4px 0;")
+        self.lbl_summary.setWordWrap(True)
+        lay.addWidget(self.lbl_summary)
+
+        # Action Buttons
+        row_act = QHBoxLayout()
+        self.btn_generate = QPushButton(self.t('morph_btn_generate'))
+        self.btn_generate.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 6px 12px;")
+        self.btn_generate.clicked.connect(self.generate_morph)
+
+        self.btn_preview = QPushButton(self.t('morph_btn_preview'))
+        self.btn_preview.setEnabled(False)
+        self.btn_preview.setStyleSheet("background-color: #16a34a; color: white; font-weight: bold; padding: 6px 12px;")
+        self.btn_preview.clicked.connect(self.preview_animation)
+
+        self.btn_export = QPushButton(self.t('morph_btn_export'))
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self.export_multi_model_pdb)
+
+        self.btn_close = QPushButton("Close" if self.lang == 'en' else "Kapat")
+        self.btn_close.clicked.connect(self.reject)
+
+        row_act.addWidget(self.btn_generate)
+        row_act.addWidget(self.btn_preview)
+        row_act.addWidget(self.btn_export)
+        row_act.addStretch()
+        row_act.addWidget(self.btn_close)
+        lay.addLayout(row_act)
+
+    def _use_active_for_a(self):
+        if self.parent_viewer is not None and getattr(self.parent_viewer, 'atoms', None):
+            self.atoms_A = list(self.parent_viewer.atoms)
+            label = getattr(self.parent_viewer, 'last_load_info', {}).get('base_label', 'Active Viewer Structure')
+            self.label_A = label
+            self._update_status_display()
+
+    def _update_status_display(self):
+        if self.atoms_A:
+            lbl = self.label_A or "Loaded"
+            self.lbl_status_a.setText(self.t('status_loaded', label=lbl, total=len(self.atoms_A)))
+        else:
+            self.lbl_status_a.setText(self.t('status_empty'))
+
+        if self.atoms_B:
+            lbl = self.label_B or "Loaded"
+            self.lbl_status_b.setText(self.t('status_loaded', label=lbl, total=len(self.atoms_B)))
+        else:
+            self.lbl_status_b.setText(self.t('status_empty'))
+
+    def _open_file(self, sid: str):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self.t('btn_file'),
+            "",
+            "Structure Files (*.pdb *.cif *.mmcif *.ent *.txt)"
+        )
+        if path:
+            try:
+                with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                    atoms, _ = parse_structure_text(f.read(), filename_hint=os.path.basename(path))
+            except OSError as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
+                return
+            if not atoms:
+                QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_no_atoms'))
+                return
+            if sid == 'A':
+                self.atoms_A = atoms
+                self.label_A = os.path.basename(path)
+            else:
+                self.atoms_B = atoms
+                self.label_B = os.path.basename(path)
+            self._update_status_display()
+            self.morph_result = None
+            self.btn_preview.setEnabled(False)
+            self.btn_export.setEnabled(False)
+
+    def _fetch_pdb(self, sid: str):
+        txt_w = self.txt_pdb_a if sid == 'A' else self.txt_pdb_b
+        lbl_s = self.lbl_status_a if sid == 'A' else self.lbl_status_b
+        btn_f = self.btn_fetch_a if sid == 'A' else self.btn_fetch_b
+        code = txt_w.text().strip().upper()
+        if len(code) < 4:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_code'))
+            return
+        lbl_s.setText(self.t('status_fetching', code=code))
+        btn_f.setEnabled(False)
+        worker = FetchWorker(code)
+        setattr(self, f'_fetch_worker_{sid}', worker)
+
+        def on_ok(res):
+            btn_f.setEnabled(True)
+            atoms, _ = parse_structure_text(res.text, filename_hint=res.filename)
+            if sid == 'A':
+                self.atoms_A = atoms
+                self.label_A = res.label
+            else:
+                self.atoms_B = atoms
+                self.label_B = res.label
+            self._update_status_display()
+            self.morph_result = None
+            self.btn_preview.setEnabled(False)
+            self.btn_export.setEnabled(False)
+
+        def on_err(err):
+            btn_f.setEnabled(True)
+            self._update_status_display()
+            QMessageBox.critical(self, self.t('dlg_error'), err)
+
+        worker.finished_result.connect(on_ok)
+        worker.error.connect(on_err)
+        worker.start()
+
+    def generate_morph(self):
+        if not self.atoms_A or not self.atoms_B:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('morph_err_missing_structures'))
+            return
+
+        n_frames = self.spin_frames.value()
+        loop_mode = str(self.combo_loop.currentData() or 'one_way')
+        method = str(self.combo_pacing.currentData() or 'sinusoidal')
+        atom_filter = str(self.combo_filter.currentData() or 'auto')
+        pre_align = self.chk_pre_align.isChecked()
+        relax = self.chk_relax.isChecked()
+
+        try:
+            self.btn_generate.setEnabled(False)
+            self.lbl_summary.setText(self.t('morph_status_computing'))
+            QApplication.processEvents()
+
+            res = interpolate_conformations(
+                self.atoms_A,
+                self.atoms_B,
+                n_frames=n_frames,
+                method=method,
+                loop_mode=loop_mode,
+                pre_align=pre_align,
+                atom_filter=atom_filter,
+                relax=relax
+            )
+            self.morph_result = res
+            self.btn_preview.setEnabled(True)
+            self.btn_export.setEnabled(True)
+            relax_str = " (Relaxed)" if res.relaxation_applied else ""
+            self.lbl_summary.setText(
+                f"✅ {self.t('morph_summary_ready', frames=res.n_frames, atoms=res.n_atoms, rmsd=f'{res.rmsd_endpoints:.3f}')}{relax_str}"
+            )
+        except Exception as e:
+            QMessageBox.critical(self, self.t('dlg_error'), f"{self.t('morph_err_failed')}\n{str(e)}")
+            self.lbl_summary.setText(self.t('morph_summary_empty'))
+        finally:
+            self.btn_generate.setEnabled(True)
+
+    def preview_animation(self):
+        if not self.morph_result:
+            return
+        viewer = self.parent_viewer
+        if viewer is not None and hasattr(viewer, 'load_morph_trajectory'):
+            viewer.load_morph_trajectory(self.morph_result)
+            self.accept()
+        elif viewer is not None and hasattr(viewer, 'home_window') and hasattr(viewer.home_window, 'viewer'):
+            v = viewer.home_window.viewer
+            v.load_morph_trajectory(self.morph_result)
+            v.showMaximized()
+            self.accept()
+        elif hasattr(viewer, 'home_window') and hasattr(viewer.home_window, 'open_viewer'):
+            viewer.home_window.open_viewer()
+            viewer.home_window.viewer.load_morph_trajectory(self.morph_result)
+            self.accept()
+        else:
+            self.accept()
+
+    def export_multi_model_pdb(self):
+        if not self.morph_result:
+            return
+        default_name = f"morph_{self.morph_result.n_frames}frames.pdb"
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            self.t('morph_btn_export'),
+            default_name,
+            "PDB Files (*.pdb)"
+        )
+        if path:
+            try:
+                self.morph_result.save_pdb(path)
+                QMessageBox.information(
+                    self,
+                    self.t('dlg_success'),
+                    f"{self.t('morph_saved_success')}\n{path}"
+                )
+            except Exception as e:
+                QMessageBox.critical(self, self.t('dlg_error'), f"Save failed:\n{str(e)}")
+
+
+# =====================================================================
+# Modül: Yörünge ve Çoklu Model Oynatıcısı Kontrol Çubuğu (Playback Bar)
+# =====================================================================
+class TrajectoryPlayerBar(QWidget):
+    """Modern playback control bar for MD trajectories and NMR multi-model ensembles."""
+    def __init__(self, viewer, parent=None):
+        super().__init__(parent)
+        self.viewer = viewer
+        self.setObjectName("TrajectoryPlayerBar")
+        self.setFixedHeight(76)
+        self.setup_ui()
+
+    def setup_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(12, 6, 12, 6)
+        main_layout.setSpacing(4)
+
+        # Row 1: Timeline Scrubber + Frame / RMSD Info
+        row_scrub = QHBoxLayout()
+        row_scrub.setSpacing(10)
+        self.slider_scrubber = QSlider(Qt.Horizontal)
+        self.slider_scrubber.setRange(0, 0)
+        self.slider_scrubber.setValue(0)
+        self.slider_scrubber.setEnabled(False)
+        self.slider_scrubber.setToolTip("Timeline Scrubber (Kare Zaman Çubuğu)")
+        self.slider_scrubber.valueChanged.connect(self.viewer.on_scrubber_changed)
+
+        self.lbl_info = QLabel("Single Model")
+        self.lbl_info.setStyleSheet("color: #38bdf8; font-family: monospace; font-size: 11px; font-weight: bold;")
+        self.lbl_info.setMinimumWidth(180)
+        self.lbl_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        row_scrub.addWidget(self.slider_scrubber, 1)
+        row_scrub.addWidget(self.lbl_info, 0)
+        main_layout.addLayout(row_scrub)
+
+        # Row 2: Playback Buttons + Loop + FPS Slider
+        row_ctrl = QHBoxLayout()
+        row_ctrl.setSpacing(8)
+
+        self.btn_rewind = QPushButton("⏮")
+        self.btn_rewind.setToolTip("Başa Sar / Rewind")
+        self.btn_rewind.setFixedWidth(38)
+        self.btn_rewind.setEnabled(False)
+        self.btn_rewind.clicked.connect(self.viewer.on_traj_rewind)
+
+        self.btn_step_back = QPushButton("◀")
+        self.btn_step_back.setToolTip("Önceki Kare / Previous Frame")
+        self.btn_step_back.setFixedWidth(32)
+        self.btn_step_back.setEnabled(False)
+        self.btn_step_back.clicked.connect(self.viewer.on_traj_prev_frame)
+
+        self.btn_play = QPushButton("▶")
+        self.btn_play.setToolTip("Oynat / Play")
+        self.btn_play.setFixedWidth(42)
+        self.btn_play.setEnabled(False)
+        self.btn_play.clicked.connect(self.viewer.toggle_traj_play)
+
+        self.btn_step_fwd = QPushButton("▸|")
+        self.btn_step_fwd.setToolTip("Sonraki Kare / Next Frame")
+        self.btn_step_fwd.setFixedWidth(32)
+        self.btn_step_fwd.setEnabled(False)
+        self.btn_step_fwd.clicked.connect(self.viewer.on_traj_next_frame)
+
+        self.btn_end = QPushButton("⏭")
+        self.btn_end.setToolTip("Son Kare / End")
+        self.btn_end.setFixedWidth(38)
+        self.btn_end.setEnabled(False)
+        self.btn_end.clicked.connect(self.viewer.on_traj_end)
+
+        self.btn_loop = QPushButton("🔁")
+        self.btn_loop.setCheckable(True)
+        self.btn_loop.setChecked(True)
+        self.btn_loop.setToolTip("Döngü Açık/Kapalı (Loop On/Off)")
+        self.btn_loop.setFixedWidth(38)
+        self.btn_loop.setEnabled(False)
+
+        row_ctrl.addWidget(self.btn_rewind)
+        row_ctrl.addWidget(self.btn_step_back)
+        row_ctrl.addWidget(self.btn_play)
+        row_ctrl.addWidget(self.btn_step_fwd)
+        row_ctrl.addWidget(self.btn_end)
+        row_ctrl.addWidget(self.btn_loop)
+
+        row_ctrl.addSpacing(16)
+
+        self.lbl_fps_title = QLabel("FPS:")
+        self.lbl_fps_title.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.slider_fps = QSlider(Qt.Horizontal)
+        self.slider_fps.setRange(1, 60)
+        self.slider_fps.setValue(30)
+        self.slider_fps.setFixedWidth(90)
+        self.slider_fps.setEnabled(False)
+        self.slider_fps.valueChanged.connect(self.viewer.on_traj_fps_changed)
+
+        self.lbl_fps_val = QLabel("30")
+        self.lbl_fps_val.setStyleSheet("color: #f8fafc; font-family: monospace; font-size: 11px; font-weight: bold;")
+        self.lbl_fps_val.setFixedWidth(24)
+
+        row_ctrl.addWidget(self.lbl_fps_title)
+        row_ctrl.addWidget(self.slider_fps)
+        row_ctrl.addWidget(self.lbl_fps_val)
+
+        row_ctrl.addSpacing(16)
+        self.btn_morph = QPushButton("🌀 Morph")
+        self.btn_morph.setToolTip("Conformational Morphing Wizard (Konformasyonel Geçiş Sihirbazı)")
+        self.btn_morph.setStyleSheet("background-color: #0284c7; color: #ffffff; font-weight: bold; padding: 4px 10px;")
+        self.btn_morph.clicked.connect(self.viewer.open_morph_dialog)
+        row_ctrl.addWidget(self.btn_morph)
+
+        row_ctrl.addStretch()
+
+        self.setStyleSheet("""
+            QWidget#TrajectoryPlayerBar {
+                background: #0d1117;
+                border-top: 1px solid #1f2937;
+                border-bottom: 1px solid #1f2937;
+            }
+            QPushButton {
+                background-color: #1e293b;
+                color: #f8fafc;
+                border: 1px solid #334155;
+                border-radius: 5px;
+                padding: 4px 6px;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #334155;
+                border-color: #38bdf8;
+            }
+            QPushButton:checked {
+                background-color: #0284c7;
+                border-color: #38bdf8;
+                color: #ffffff;
+            }
+            QPushButton:disabled {
+                background-color: #111827;
+                border-color: #1f2937;
+                color: #4b5563;
+            }
+            QSlider::groove:horizontal {
+                height: 5px;
+                background: #1e293b;
+                border-radius: 2px;
+                border: 1px solid #334155;
+            }
+            QSlider::sub-page:horizontal {
+                background: #38bdf8;
+                border-radius: 2px;
+            }
+            QSlider::handle:horizontal {
+                background: #f8fafc;
+                border: 2px solid #0284c7;
+                width: 12px;
+                margin-top: -4px;
+                margin-bottom: -4px;
+                border-radius: 6px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: #38bdf8;
+            }
+            QSlider:disabled {
+                opacity: 0.5;
+            }
+        """)
+        main_layout.addLayout(row_ctrl)
+
+    def update_language(self, lang: str):
+        tr = (lang == 'tr')
+        self.btn_rewind.setToolTip("Başa Sar" if tr else "Rewind")
+        self.btn_step_back.setToolTip("Önceki Kare" if tr else "Previous Frame")
+        if hasattr(self.viewer, 'traj_timer') and self.viewer.traj_timer.isActive():
+            self.btn_play.setText("⏸")
+            self.btn_play.setToolTip("Duraklat" if tr else "Pause")
+        else:
+            self.btn_play.setText("▶")
+            self.btn_play.setToolTip("Oynat" if tr else "Play")
+        self.btn_step_fwd.setToolTip("Sonraki Kare" if tr else "Next Frame")
+        self.btn_end.setToolTip("Son Kare" if tr else "End")
+        self.btn_loop.setToolTip("Döngü Açık/Kapalı" if tr else "Loop On/Off")
+        self.lbl_fps_title.setText("FPS:")
+        if hasattr(self.viewer, 'trajectory') and self.viewer.trajectory and self.viewer.trajectory.n_frames > 1:
+            k = self.viewer.current_frame + 1
+            total = self.viewer.trajectory.n_frames
+            rmsd = self.viewer.trajectory.get_rmsd(self.viewer.current_frame)
+            self.lbl_info.setText(f"Kare: {k}/{total} | RMSD: {rmsd:.2f} Å" if tr else f"Frame: {k}/{total} | RMSD: {rmsd:.2f} Å")
+        else:
+            self.lbl_info.setText("Tek Model" if tr else "Single Model")
+
+
+# =====================================================================
 # Modül: 3B Molekül Görüntüleyici
 # =====================================================================
 class ViewerWindow(BaseAppWindow):
-    def __init__(self, home_window, lang):
+    def setup_menus(self):
+        super().setup_menus()
+        self.act_smiles = QAction(self)
+        self.act_smiles.triggered.connect(self.open_smiles_dialog)
+        self.menu_file.insertAction(self.act_exit, self.act_smiles)
+        self.act_morph = QAction(self)
+        self.act_morph.triggered.connect(self.open_morph_dialog)
+        self.menu_file.insertAction(self.act_exit, self.act_morph)
+
+    def __init__(self, home_window=None, lang='tr'):
         super().__init__(home_window, lang)
         self.atoms, self.bonds = [], []
-        self.current_mesh, self.last_load_info = None, None
+        self.current_mesh_result, self.current_mesh, self.last_load_info = None, None, None
         self.is_dark_bg = True
         self.export_scale = 2
         self.raw_structure_text = ""
         self.n_models = 1
         self.main_mesh_actor = None
         self.silhouette_actor = None
+        self.highlight_actor = None
         self.fetch_worker = None
         self._in_preset = False
 
@@ -1369,8 +3045,32 @@ class ViewerWindow(BaseAppWindow):
         self.current_selection_string = ""
         self.current_centroid = np.array([0.0, 0.0, 0.0])
 
+        # Phase 4: Non-covalent interactions & Ruler state
+        self.last_parse_report = None
+        self.interactions_actor = None
+        self.interactions_actors = []
+        self.ruler_actors = []
+        self.ruler_selected_atoms = []
+
+        # Phase 5: Molecular Docking Pose Viewer state
+        self.docking_poses: list[DockingPose] = []
+        self.docking_pose_colors: list[tuple[int, int, int]] = []
+        self.docking_filename = ""
+        self.docking_source_label = ""
+        self.docking_pose_actors = []
+        self.docking_hbond_actors = []
+        self.docking_last_contacts = {'pocket_atom_indices': set(), 'pocket_residues': [], 'hbonds': []}
+        self._updating_docking_table = False
+
         self.rot_timer = QTimer(self)
         self.rot_timer.timeout.connect(self.do_autorotate)
+
+        # Trajectory & NMR Ensemble Player state
+        self.trajectory: Trajectory | None = None
+        self.current_frame = 0
+        self._trajectory_vtk_cache: dict[int, Any] = {}
+        self.traj_timer = QTimer(self)
+        self.traj_timer.timeout.connect(self._on_traj_timer_tick)
 
         self.rebuild_timer = QTimer(self)
         self.rebuild_timer.setSingleShot(True)
@@ -1381,6 +3081,10 @@ class ViewerWindow(BaseAppWindow):
         self.update_language()
 
     def closeEvent(self, event):
+        if hasattr(self, 'traj_timer') and self.traj_timer.isActive():
+            self.traj_timer.stop()
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
         if hasattr(self, 'rot_timer'):
             self.rot_timer.stop()
         if hasattr(self, 'rebuild_timer'):
@@ -1425,6 +3129,10 @@ class ViewerWindow(BaseAppWindow):
         lay_ov.addWidget(self.lbl_overview_source)
         self.lbl_overview_structure = QLabel()
         lay_ov.addWidget(self.lbl_overview_structure)
+        self.lbl_overview_meta = QLabel()
+        self.lbl_overview_meta.setWordWrap(True)
+        self.lbl_overview_meta.setStyleSheet("color: #a7b5c9; font-size: 11px;")
+        lay_ov.addWidget(self.lbl_overview_meta)
         self.lbl_overview_render = QLabel()
         self.lbl_overview_render.setWordWrap(True)
         lay_ov.addWidget(self.lbl_overview_render)
@@ -1433,6 +3141,9 @@ class ViewerWindow(BaseAppWindow):
         self.btn_struct_report = QPushButton()
         self.btn_struct_report.clicked.connect(self.show_structure_report)
         lay_ov.addWidget(self.btn_struct_report)
+        self.btn_interaction_2d = QPushButton()
+        self.btn_interaction_2d.clicked.connect(self.show_interaction_diagram)
+        lay_ov.addWidget(self.btn_interaction_2d)
         panel_layout.addWidget(self.grp_overview)
 
         self.grp_presets = QGroupBox()
@@ -1517,6 +3228,10 @@ class ViewerWindow(BaseAppWindow):
             chk.setChecked(state)
             chk.stateChanged.connect(self._on_control_rebuild)
             lay_comp.addWidget(chk)
+        self.chk_interactions = QCheckBox()
+        self.chk_interactions.setChecked(False)
+        self.chk_interactions.stateChanged.connect(self.toggle_interactions)
+        lay_comp.addWidget(self.chk_interactions)
         panel_layout.addWidget(self.grp_comp)
 
         self.grp_settings = QGroupBox()
@@ -1620,6 +3335,96 @@ class ViewerWindow(BaseAppWindow):
         lay_cmd.addWidget(self.lbl_cmd_log)
         panel_layout.addWidget(self.grp_cmd)
 
+        # ==============================================
+        # Modül: Mesafe & Açı Cetveli (Ruler)
+        # ==============================================
+        self.grp_ruler = QGroupBox()
+        lay_ruler = QVBoxLayout(self.grp_ruler)
+
+        row_rmode = QHBoxLayout()
+        self.lbl_ruler_mode = QLabel()
+        self.combo_ruler_mode = QComboBox()
+        self.combo_ruler_mode.currentIndexChanged.connect(self.on_ruler_mode_changed)
+        row_rmode.addWidget(self.lbl_ruler_mode)
+        row_rmode.addWidget(self.combo_ruler_mode, 1)
+        lay_ruler.addLayout(row_rmode)
+
+        self.lbl_ruler_atom1 = QLabel()
+        self.lbl_ruler_atom2 = QLabel()
+        self.lbl_ruler_atom3 = QLabel()
+        for albl in (self.lbl_ruler_atom1, self.lbl_ruler_atom2, self.lbl_ruler_atom3):
+            albl.setStyleSheet("color: #cbd5e1; font-size: 11px;")
+            lay_ruler.addWidget(albl)
+
+        self.lbl_ruler_result = QLabel()
+        self.lbl_ruler_result.setStyleSheet("color: #7ee787; font-weight: bold; font-size: 12px;")
+        self.lbl_ruler_result.setWordWrap(True)
+        lay_ruler.addWidget(self.lbl_ruler_result)
+
+        row_rspins = QHBoxLayout()
+        self.spin_ruler_a1 = QSpinBox()
+        self.spin_ruler_a2 = QSpinBox()
+        self.spin_ruler_a3 = QSpinBox()
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+            sp.setRange(0, 999999)
+            row_rspins.addWidget(sp)
+        lay_ruler.addLayout(row_rspins)
+
+        row_rbtns = QHBoxLayout()
+        self.btn_ruler_apply = QPushButton()
+        self.btn_ruler_apply.clicked.connect(self.apply_ruler_spins)
+        self.btn_ruler_clear = QPushButton()
+        self.btn_ruler_clear.clicked.connect(self.clear_ruler)
+        row_rbtns.addWidget(self.btn_ruler_apply)
+        row_rbtns.addWidget(self.btn_ruler_clear)
+        lay_ruler.addLayout(row_rbtns)
+
+        panel_layout.addWidget(self.grp_ruler)
+
+        # ==============================================
+        # Modül: Moleküler Yerleştirme (Docking Pose Viewer)
+        # ==============================================
+        self.grp_docking = QGroupBox()
+        lay_dock = QVBoxLayout(self.grp_docking)
+
+        row_dock_btns = QHBoxLayout()
+        self.btn_load_pdbqt = QPushButton()
+        self.btn_load_pdbqt.clicked.connect(self.open_pdbqt_dialog)
+        self.btn_docking_show_all = QPushButton()
+        self.btn_docking_show_all.clicked.connect(self.check_all_docking_poses)
+        self.btn_docking_clear = QPushButton()
+        self.btn_docking_clear.clicked.connect(self.clear_docking_poses)
+        row_dock_btns.addWidget(self.btn_load_pdbqt, 2)
+        row_dock_btns.addWidget(self.btn_docking_show_all, 1)
+        row_dock_btns.addWidget(self.btn_docking_clear, 1)
+        lay_dock.addLayout(row_dock_btns)
+
+        self.lbl_docking_status = QLabel()
+        self.lbl_docking_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.lbl_docking_status.setWordWrap(True)
+        lay_dock.addWidget(self.lbl_docking_status)
+
+        self.tbl_docking = QTableWidget(0, 4)
+        self.docking_table = self.tbl_docking
+        self.table_docking = self.tbl_docking
+        self.tbl_docking.setMinimumHeight(175)
+        self.tbl_docking.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl_docking.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tbl_docking.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl_docking.verticalHeader().setVisible(False)
+        self.tbl_docking.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tbl_docking.itemChanged.connect(self.on_docking_item_changed)
+        self.tbl_docking.itemSelectionChanged.connect(self.on_docking_selection_changed)
+        self.tbl_docking.cellClicked.connect(self.on_docking_cell_clicked)
+        lay_dock.addWidget(self.tbl_docking)
+
+        self.lbl_docking_contacts = QLabel()
+        self.lbl_docking_contacts.setStyleSheet("color: #4ade80; font-weight: bold; font-size: 11px;")
+        self.lbl_docking_contacts.setWordWrap(True)
+        lay_dock.addWidget(self.lbl_docking_contacts)
+
+        panel_layout.addWidget(self.grp_docking)
+
         self.grp_exp = QGroupBox()
         lay_exp = QVBoxLayout(self.grp_exp)
         row_exp = QHBoxLayout()
@@ -1642,10 +3447,41 @@ class ViewerWindow(BaseAppWindow):
         scroll.setWidget(panel)
         splitter.addWidget(scroll)
 
-        self.plotter = QtInteractor(central)
+        right_panel = QWidget(central)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        self.plotter = QtInteractor(right_panel)
         self.plotter.set_background("#0a0c10")
         self.configure_3d_shading()
-        splitter.addWidget(self.plotter.interactor)
+        try:
+            self.plotter.enable_point_picking(
+                callback=self.on_scene_point_picked,
+                show_message=False,
+                show_point=False
+            )
+        except Exception:
+            pass
+        right_layout.addWidget(self.plotter.interactor, 1)
+
+        self.player_bar = TrajectoryPlayerBar(self, right_panel)
+        self.slider_scrubber = self.player_bar.slider_scrubber
+        self.btn_rewind = self.player_bar.btn_rewind
+        self.btn_step_back = self.player_bar.btn_step_back
+        self.btn_play = self.player_bar.btn_play
+        self.btn_step_fwd = self.player_bar.btn_step_fwd
+        self.btn_end = self.player_bar.btn_end
+        self.btn_loop = self.player_bar.btn_loop
+        self.slider_fps = self.player_bar.slider_fps
+        self.lbl_traj_info = self.player_bar.lbl_info
+        right_layout.addWidget(self.player_bar, 0)
+
+        self.seq_inspector = SequenceInspectorWidget(self, right_panel)
+        self.sequence_inspector = self.seq_inspector
+        right_layout.addWidget(self.seq_inspector, 0)
+
+        splitter.addWidget(right_panel)
         splitter.setSizes([450, 930])
 
     def _on_control_rebuild(self, *_):
@@ -1670,6 +3506,19 @@ class ViewerWindow(BaseAppWindow):
             self.lbl_overview_source.setText(self.t('ov_source_empty'))
             self.lbl_overview_structure.setText(self.t('ov_structure_empty'))
 
+        if self.last_parse_report is not None and (self.last_parse_report.exp_method != 'Unknown' or self.last_parse_report.title or self.last_parse_report.classification):
+            res_str = f"{self.last_parse_report.resolution:.2f} Å" if self.last_parse_report.resolution is not None else "N/A"
+            self.lbl_overview_meta.setText(
+                self.t(
+                    'ov_meta_loaded',
+                    method=self.last_parse_report.exp_method or "N/A",
+                    res=res_str,
+                    classification=self.last_parse_report.classification or "N/A"
+                )
+            )
+        else:
+            self.lbl_overview_meta.setText(self.t('ov_meta_empty'))
+
         r_mod = TRANSLATIONS[self.lang]['rep_modes']
         c_mod = TRANSLATIONS[self.lang]['color_modes']
         r_idx = min(max(0, self.combo_rep.currentIndex()), len(r_mod) - 1)
@@ -1683,7 +3532,18 @@ class ViewerWindow(BaseAppWindow):
             )
         )
 
-        if self.current_mesh is not None and len(self.current_mesh.vertices) > 0:
+        if self.current_mesh_result is not None and self.current_mesh_result.n_faces > 0:
+            cached_tmesh = self.current_mesh_result._tmesh
+            if cached_tmesh is not None and len(cached_tmesh.vertices) > 0:
+                faces = len(cached_tmesh.faces)
+                watertight_txt = self.t('ov_mesh_watertight' if cached_tmesh.is_watertight else 'ov_mesh_not_watertight')
+            else:
+                faces = self.current_mesh_result.n_faces
+                watertight_txt = self.t('ov_mesh_not_watertight')
+            self.lbl_overview_mesh.setText(
+                self.t('ov_mesh_summary', faces=faces, watertight=watertight_txt)
+            )
+        elif self.current_mesh is not None and len(self.current_mesh.vertices) > 0:
             self.lbl_overview_mesh.setText(
                 self.t(
                     'ov_mesh_summary',
@@ -1696,9 +3556,14 @@ class ViewerWindow(BaseAppWindow):
 
     def update_language(self):
         self.update_base_language()
+        if hasattr(self, 'act_smiles'):
+            self.act_smiles.setText(self.t('menu_add_smiles'))
+        if hasattr(self, 'act_morph'):
+            self.act_morph.setText(self.t('btn_tool_morph'))
         self.setWindowTitle(self.t('ov_title'))
         self.refresh_overview()
         self.btn_struct_report.setText(self.t('btn_struct_report'))
+        self.btn_interaction_2d.setText(self.t('btn_interaction_2d'))
 
         self.grp_presets.setTitle(self.t('grp_presets'))
         self.btn_pre_pub.setText(self.t('pre_pub'))
@@ -1746,6 +3611,7 @@ class ViewerWindow(BaseAppWindow):
         self.chk_organic.setText(self.t('chk_organic'))
         self.chk_inorganic.setText(self.t('chk_inorganic'))
         self.chk_solvent.setText(self.t('chk_solvent'))
+        self.chk_interactions.setText(self.t('chk_interactions'))
 
         self.grp_settings.setTitle(self.t('grp_settings'))
         self.lbl_thick.setText(self.t('lbl_thick'))
@@ -1773,11 +3639,52 @@ class ViewerWindow(BaseAppWindow):
         else:
             self.lbl_cmd_log.setText(self.t('cmd_log_success', count=len(self.selected_indices)) + f"\n[{self.current_selection_string}]")
 
+        self.grp_ruler.setTitle(self.t('grp_ruler'))
+        self.lbl_ruler_mode.setText(self.t('lbl_ruler_mode'))
+        rmode_idx = self.combo_ruler_mode.currentIndex()
+        self.combo_ruler_mode.blockSignals(True)
+        self.combo_ruler_mode.clear()
+        self.combo_ruler_mode.addItems([self.t('ruler_mode_dist'), self.t('ruler_mode_angle')])
+        self.combo_ruler_mode.setCurrentIndex(max(0, rmode_idx))
+        self.combo_ruler_mode.blockSignals(False)
+        self.btn_ruler_apply.setText(self.t('btn_ruler_apply'))
+        self.btn_ruler_clear.setText(self.t('btn_ruler_clear'))
+        self.update_ruler_display()
+
+        self.grp_docking.setTitle(self.t('grp_docking'))
+        self.btn_load_pdbqt.setText(self.t('btn_load_pdbqt'))
+        self.btn_docking_show_all.setText(self.t('btn_docking_show_all'))
+        self.btn_docking_clear.setText(self.t('btn_docking_clear'))
+        self.tbl_docking.setHorizontalHeaderLabels([
+            self.t('docking_col_mode'),
+            self.t('docking_col_affinity'),
+            self.t('docking_col_rmsd'),
+            self.t('docking_col_visible'),
+        ])
+        if not self.docking_poses:
+            self.lbl_docking_status.setText(self.t('docking_status_empty'))
+            self.lbl_docking_contacts.setText("")
+        else:
+            best_aff = min(p.affinity for p in self.docking_poses)
+            self.lbl_docking_status.setText(
+                self.t(
+                    'docking_status_loaded',
+                    count=len(self.docking_poses),
+                    source=self.docking_filename or "PDBQT",
+                    best=best_aff,
+                )
+            )
+
         self.grp_exp.setTitle(self.t('grp_exp'))
         self.btn_stl.setText(self.t('btn_stl'))
         self.btn_obj.setText(self.t('btn_obj'))
         self.btn_ply.setText(self.t('btn_ply'))
         self.btn_ray_png.setText(self.t('btn_png'))
+
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.update_language(self.lang)
+        if hasattr(self, 'player_bar') and self.player_bar is not None:
+            self.player_bar.update_language(self.lang)
 
     def update_sel_values(self):
         idx = self.combo_sel_type.currentIndex()
@@ -1855,6 +3762,8 @@ class ViewerWindow(BaseAppWindow):
             self.selected_indices = result
             self.lbl_cmd_log.setText(self.t('cmd_log_success', count=len(self.selected_indices)) + f"\n[{cmd}]")
             self.render_selection()
+            if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+                self.seq_inspector.sync_selection_from_indices(self.selected_indices)
 
     def select_binding_pocket(self):
         if not self.atoms:
@@ -1882,6 +3791,22 @@ class ViewerWindow(BaseAppWindow):
             f"<b>Covalent Bonds:</b> {info['n_bonds']} &nbsp;|&nbsp; "
             f"<b>Chains:</b> {_html.escape(', '.join(info['chains']) or '-')}</p>",
             "<hr style='border:1px solid #253246;'/>",
+        ]
+
+        if self.last_parse_report is not None:
+            rep = self.last_parse_report
+            res_val = f"{rep.resolution:.2f} Å" if rep.resolution is not None else "N/A"
+            parts.append("<h3 style='color:#f8fafc;'>🔬 Experimental &amp; Identification Metadata</h3>")
+            parts.append(
+                f"<p><b>Structure ID:</b> {_html.escape(rep.structure_id or 'N/A')} &nbsp;|&nbsp; "
+                f"<b>Method:</b> <span style='color:#38bdf8;'>{_html.escape(rep.exp_method or 'N/A')}</span> &nbsp;|&nbsp; "
+                f"<b>Resolution:</b> <span style='color:#7ee787;'>{_html.escape(res_val)}</span><br/>"
+                f"<b>Classification:</b> {_html.escape(rep.classification or 'N/A')}<br/>"
+                f"<b>Deposition Date:</b> {_html.escape(rep.dep_date or 'N/A')}<br/>"
+                f"<b>Title:</b> <i style='color:#cbd5e1;'>{_html.escape(rep.title or 'N/A')}</i></p>"
+            )
+
+        parts.extend([
             "<h3 style='color:#f8fafc;'>📐 Biophysical &amp; Geometric Metrics</h3>",
             f"<p><b>Radius of Gyration (R<sub>g</sub>):</b> <span style='color:#7ee787;'>{info['radius_of_gyration']:.2f} Å</span><br/>"
             f"<b>Bounding Box:</b> {bx:.1f} × {by:.1f} × {bz:.1f} Å<br/>"
@@ -1892,7 +3817,7 @@ class ViewerWindow(BaseAppWindow):
             f"<p><b>Helix (H):</b> {ss_cnt['H']} res ({ss_pct['H']}%) &nbsp;|&nbsp; "
             f"<b>Sheet (E):</b> {ss_cnt['E']} res ({ss_pct['E']}%) &nbsp;|&nbsp; "
             f"<b>Coil (C):</b> {ss_cnt['C']} res ({ss_pct['C']}%)</p>",
-        ]
+        ])
         if rama['n_evaluated'] > 0:
             parts.append(
                 f"<p><b>Ramachandran (φ, ψ):</b> {rama['n_evaluated']} evaluated residues — "
@@ -1901,6 +3826,62 @@ class ViewerWindow(BaseAppWindow):
             )
         else:
             parts.append("<p><b>Ramachandran (φ, ψ):</b> Cα-only or non-protein model (full N-CA-C backbone required).</p>")
+
+        sasa_info = info.get('sasa') or compute_sasa(self.atoms)
+        cls_cnt = sasa_info.get('counts_by_class', {})
+        parts.append("<h3 style='color:#f8fafc;'>💧 Solvent-Accessible Surface Area (SASA &amp; RSA)</h3>")
+        parts.append(
+            f"<p><b>Total Molecular SASA:</b> <span style='color:#38bdf8;'>{sasa_info['total_sasa']:.2f} Å²</span> &nbsp;|&nbsp; "
+            f"<b>Polar SASA (N, O):</b> <span style='color:#22d3ee;'>{sasa_info['polar_sasa']:.2f} Å² ({sasa_info['polar_pct']:.1f}%)</span> &nbsp;|&nbsp; "
+            f"<b>Apolar SASA (C, S):</b> <span style='color:#fb923c;'>{sasa_info['apolar_sasa']:.2f} Å² ({sasa_info['apolar_pct']:.1f}%)</span><br/>"
+            f"<b>Residue Classification:</b> "
+            f"<span style='color:#fb923c;'>Buried (&lt;20% RSA): {cls_cnt.get('buried', 0)}</span> &nbsp;|&nbsp; "
+            f"<span style='color:#facc15;'>Partially Exposed (20–50% RSA): {cls_cnt.get('partially_exposed', 0)}</span> &nbsp;|&nbsp; "
+            f"<span style='color:#22d3ee;'>Highly Exposed (≥50% RSA): {cls_cnt.get('highly_exposed', 0)}</span></p>"
+        )
+        most_exp = sasa_info.get('most_exposed', [])
+        if most_exp:
+            exp_tags = [
+                _html.escape(f"{r['chain']}:{r['res_name']}{r['resi']}{r['icode']} ({r['sasa']:.1f} Å², RSA {r['rsa']:.1f}%)")
+                for r in most_exp[:10]
+            ]
+            parts.append(f"<p><b>Top 10 Most Solvent-Exposed Residues:</b> {', '.join(exp_tags)}</p>")
+        most_bur = sasa_info.get('most_buried', [])
+        if most_bur:
+            bur_tags = [
+                _html.escape(f"{r['chain']}:{r['res_name']}{r['resi']}{r['icode']} ({r['sasa']:.1f} Å², RSA {r['rsa']:.1f}%)")
+                for r in most_bur[:10]
+            ]
+            parts.append(f"<p><b>Top 10 Most Buried Core Residues:</b> {', '.join(bur_tags)}</p>")
+
+        inter = info.get('interactions') or detect_non_covalent_interactions(self.atoms)
+        disulf = inter.get('disulfide_bridges', [])
+        salts = inter.get('salt_bridges', [])
+        hbonds = inter.get('hydrogen_bonds', [])
+        parts.append("<h3 style='color:#f8fafc;'>🔗 Non-Covalent Interactions Network</h3>")
+        parts.append(
+            f"<p><b>Disulfide Bridges (S–S):</b> <span style='color:#fbbf24;'>{len(disulf)}</span> &nbsp;|&nbsp; "
+            f"<b>Salt Bridges (+ / -):</b> <span style='color:#38bdf8;'>{len(salts)}</span> &nbsp;|&nbsp; "
+            f"<b>Hydrogen Bonds (N/O…O/N):</b> <span style='color:#4ade80;'>{len(hbonds)}</span></p>"
+        )
+        if disulf:
+            dis_tags = [
+                _html.escape(f"{b['chain1']}:{b['res1']} — {b['chain2']}:{b['res2']} ({b['distance']:.2f} Å)")
+                for b in disulf[:15]
+            ]
+            parts.append(f"<p><b>Disulfide Bridges:</b> {', '.join(dis_tags)}{' ...' if len(disulf) > 15 else ''}</p>")
+        if salts:
+            salt_tags = [
+                _html.escape(f"{s['chain_cat']}:{s['cation_res']} ↔ {s['chain_an']}:{s['anion_res']} ({s['distance']:.2f} Å)")
+                for s in salts[:20]
+            ]
+            parts.append(f"<p><b>Salt Bridges:</b> {', '.join(salt_tags)}{' ...' if len(salts) > 20 else ''}</p>")
+        if hbonds:
+            h_tags = [
+                _html.escape(f"{h['chain_d']}:{h['donor_res']} → {h['chain_a']}:{h['acceptor_res']} ({h['distance']:.2f} Å)")
+                for h in hbonds[:25]
+            ]
+            parts.append(f"<p><b>Hydrogen Bonds (first 25 shown):</b> {', '.join(h_tags)}{' ...' if len(hbonds) > 25 else ''}</p>")
 
         parts.append("<h3 style='color:#f8fafc;'>🎯 Ligand / Cofactor Binding Pockets (≤ 4.5 Å)</h3>")
         if info['binding_sites']:
@@ -1933,19 +3914,218 @@ class ViewerWindow(BaseAppWindow):
             return
         dlg = QDialog(self)
         dlg.setWindowTitle(self.t('struct_report_title'))
-        dlg.resize(740, 580)
+        dlg.resize(740, 620)
         lay = QVBoxLayout(dlg)
         browser = QTextBrowser(dlg)
         browser.setHtml(self.build_structure_report_html())
-        lay.addWidget(browser)
+        lay.addWidget(browser, 1)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_2d = QPushButton(self.t('btn_interaction_2d'), dlg)
+        btn_2d.clicked.connect(self.show_interaction_diagram)
+        btn_row.addWidget(btn_2d)
+        lay.addLayout(btn_row)
         self._last_report_dialog = dlg
         dlg.show()
+
+    def show_interaction_diagram(self):
+        if not self.atoms and not self.docking_poses:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('status_empty'))
+            return
+        combined_atoms = list(self.atoms)
+        if self.docking_poses:
+            active_pairs = self.get_active_docking_poses()
+            for _, pose in active_pairs:
+                for a in pose.atoms:
+                    ac = dict(a)
+                    ac['category'] = 'organic'
+                    ac['is_het'] = True
+                    ac['chain'] = ac.get('chain') or 'D'
+                    ac['resi'] = 900 + int(pose.model_index)
+                    ac['res_name'] = ac.get('res_name') or f"P{pose.model_index:02d}"
+                    combined_atoms.append(ac)
+        dlg = LigandDiagramDialog(self, combined_atoms, self.lang)
+        self._last_diagram_dialog = dlg
+        dlg.show()
+        return dlg
+
+    def open_morph_dialog(self):
+        dlg = MorphDialog(self, atoms_A=self.atoms, lang=self.lang)
+        self._last_morph_dialog = dlg
+        dlg.exec()
+        return dlg
+
+    def load_morph_trajectory(self, morph_res: MorphResult):
+        """Load a multi-model morph trajectory into the 3D viewer and start playback."""
+        if not morph_res or not morph_res.frames_atoms:
+            return
+        self.atoms = morph_res.frames_atoms[0]
+        self.bonds = PDBParser.find_bonds(self.atoms)
+        self.n_models = morph_res.n_frames
+        self.trajectory = morph_res.trajectory
+        self.current_frame = 0
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
+        self.update_trajectory_ui_state()
+
+        self.spin_model.blockSignals(True)
+        self.spin_model.setRange(1, self.n_models)
+        self.spin_model.setValue(1)
+        self.spin_model.setEnabled(True)
+        self.spin_model.blockSignals(False)
+
+        self.last_load_info = {
+            'base_label': f"Morph ({morph_res.n_frames} frames)",
+            'label': f"Morph [{morph_res.method}, {morph_res.n_frames} frames]",
+            'total': len(self.atoms),
+            'poly': sum(1 for a in self.atoms if a.get('category') == 'polymer'),
+            'lig': sum(1 for a in self.atoms if a.get('category') == 'organic')
+        }
+        self.lbl_status.setText(
+            f"Morph Animation: {morph_res.n_frames} frames ({morph_res.loop_mode}) | "
+            f"Atoms: {morph_res.n_atoms} | RMSD: {morph_res.rmsd_endpoints:.3f} Å"
+        )
+        self.refresh_overview()
+        self.configure_3d_shading(reset_camera=True)
+        self.rebuild_scene()
+        self.plotter.reset_camera()
+        self.play_trajectory()
+
+    def open_smiles_dialog(self):
+
+        has_protein = bool(self.atoms and any(a.get('category') == 'polymer' for a in self.atoms))
+        dlg = SmilesInputDialog(self, lang=self.lang, has_protein=has_protein)
+        self._last_smiles_dialog = dlg
+        if dlg.exec() == QDialog.Accepted and dlg.generated_atoms:
+            label = dlg.txt_name.text().strip() or "LIG"
+            self.add_smiles_ligand(dlg.generated_atoms, label=label)
+
+    def add_smiles_ligand(self, ligand_atoms: list[dict], label: str = "LIG"):
+        if not ligand_atoms:
+            return
+
+        is_first_load = (len(self.atoms) == 0)
+
+        existing_chains = {a.get('chain', '') for a in self.atoms}
+        chain = 'L'
+        if chain in existing_chains:
+            for ch in "ZYXWVUTSRQPONMKJHGFEDCBA":
+                if ch not in existing_chains:
+                    chain = ch
+                    break
+
+        start_serial = max([a.get('serial', 0) for a in self.atoms], default=0) + 1
+        for idx, atom in enumerate(ligand_atoms):
+            atom['chain'] = chain
+            atom['serial'] = start_serial + idx
+
+        self.atoms.extend(ligand_atoms)
+        self.bonds = PDBParser.find_bonds(self.atoms)
+
+        self.clear_ruler()
+        max_idx = max(0, len(self.atoms) - 1)
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+            sp.setRange(0, max_idx)
+
+        self.clear_selection()
+        self.update_sel_values()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.load_atoms(self.atoms)
+
+        prev_label = self.last_load_info.get('base_label', 'Structure') if self.last_load_info else 'Structure'
+        self.last_load_info = {
+            'base_label': prev_label,
+            'label': f"{prev_label} + {label}" if not is_first_load else f"Ligand ({label})",
+            'total': len(self.atoms),
+            'poly': sum(1 for a in self.atoms if a.get('category') == 'polymer'),
+            'lig': sum(1 for a in self.atoms if a.get('category') == 'organic')
+        }
+        self.lbl_status.setText(self.t('status_loaded', **self.last_load_info))
+        self.refresh_overview()
+        if is_first_load:
+            self.configure_3d_shading(reset_camera=True)
+            self.rebuild_scene()
+            self.plotter.reset_camera()
+        else:
+            self.rebuild_scene()
+        self.plotter.render()
+
+        QMessageBox.information(
+            self,
+            self.t('smiles_success_title'),
+            self.t('smiles_success_msg', name=label, count=len(ligand_atoms))
+        )
 
     def clear_selection(self):
         self.current_selection_string = ""
         self.selected_indices = set()
         self.lbl_cmd_log.setText(self.t('cmd_log_empty'))
         self.render_selection()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.sync_selection_from_indices(self.selected_indices)
+
+    def select_from_sequence_inspector(self, atom_indices: list[int], pymol_cmd: str, additive: bool = False, zoom: bool = False):
+        if not self.atoms:
+            return
+        if additive and self.current_selection_string:
+            full_cmd = f"({self.current_selection_string}) or ({pymol_cmd})"
+        else:
+            full_cmd = pymol_cmd
+        self.current_selection_string = full_cmd
+        res = SelectionEngine.execute(full_cmd, self.atoms)
+        if isinstance(res, set):
+            if additive:
+                self.selected_indices = set(self.selected_indices) | res | set(atom_indices)
+            else:
+                self.selected_indices = res | set(atom_indices)
+        else:
+            if additive:
+                self.selected_indices = set(self.selected_indices) | set(atom_indices)
+            else:
+                self.selected_indices = set(atom_indices)
+        self.lbl_cmd_log.setText(self.t('cmd_log_success', count=len(self.selected_indices)) + f"\n[{full_cmd}]")
+        self.render_selection()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.sync_selection_from_indices(self.selected_indices)
+        if zoom and self.selected_indices:
+            self.zoom_to_selection()
+
+    def _remove_highlight_actor(self):
+        if self.highlight_actor is not None:
+            try:
+                self.plotter.remove_actor(self.highlight_actor)
+            except Exception:
+                pass
+            self.highlight_actor = None
+
+    def show_residue_hover_highlight(self, atom_idx: int):
+        """Show or update a lightweight single VTK actor around the residue's CA atom without rebuilding the scene."""
+        if not self.atoms or not (0 <= atom_idx < len(self.atoms)):
+            return
+        a = self.atoms[atom_idx]
+        rel = np.array([a['x'], a['y'], a['z']], dtype=float) - self.current_centroid
+        if self.highlight_actor is None:
+            thk = self.slider_thick.value() / 100.0
+            sphere = pv.Sphere(radius=2.5 * thk, center=(0.0, 0.0, 0.0), theta_resolution=16, phi_resolution=16)
+            self.highlight_actor = self.plotter.add_mesh(
+                sphere,
+                color='#38bdf8',
+                opacity=0.65,
+                lighting=False,
+                show_edges=False,
+                reset_camera=False
+            )
+        try:
+            self.highlight_actor.SetPosition(float(rel[0]), float(rel[1]), float(rel[2]))
+            self.highlight_actor.SetVisibility(True)
+        except Exception:
+            pass
+        self.plotter.render()
+
+    def clear_residue_hover_highlight(self):
+        """Remove the temporary hover highlight actor safely."""
+        self._remove_highlight_actor()
+        self.plotter.render()
 
     def zoom_to_selection(self):
         if not self.selected_indices or not self.atoms:
@@ -2132,21 +4312,44 @@ class ViewerWindow(BaseAppWindow):
         self.load_pdb_text(res.text, res.label, filename_hint=res.filename)
 
     def open_file_dialog(self):
-        p, _ = QFileDialog.getOpenFileName(self, self.t('btn_file'), "", "Structure Files (*.pdb *.cif *.mmcif *.ent *.txt)")
+        p, _ = QFileDialog.getOpenFileName(
+            self,
+            self.t('btn_file'),
+            "",
+            "Structure Files (*.pdb *.cif *.mmcif *.ent *.pdbqt *.txt)"
+        )
         if p:
-            with open(p, 'r', encoding='utf-8', errors='ignore') as f:
-                self.load_pdb_text(f.read(), os.path.basename(p), filename_hint=os.path.basename(p))
+            if p.lower().endswith('.pdbqt'):
+                self.load_pdbqt_file(p)
+            else:
+                try:
+                    with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+                        text = f.read()
+                except OSError as e:
+                    QMessageBox.critical(self, self.t('dlg_error'), str(e))
+                    return
+                self.load_pdb_text(text, os.path.basename(p), filename_hint=os.path.basename(p))
 
     def load_pdb_text(self, text, label, filename_hint=""):
-        self.raw_structure_text = text
+        if (filename_hint or label).lower().endswith('.pdbqt'):
+            return self.load_pdbqt_text(text, label=label)
         atoms, report = parse_structure_text(text, filename_hint=filename_hint or label)
-        self.atoms = atoms
-        if not self.atoms:
+        if not atoms:
             return QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_no_atoms'))
+        self.raw_structure_text = text
+        self.atoms = atoms
+        self.last_parse_report = report
         self.bonds = PDBParser.find_bonds(self.atoms)
+
+        self.clear_ruler()
+        max_idx = max(0, len(self.atoms) - 1)
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+            sp.setRange(0, max_idx)
 
         self.clear_selection()
         self.update_sel_values()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.load_atoms(self.atoms)
 
         self.n_models = getattr(report, 'n_models', 1)
         self.spin_model.blockSignals(True)
@@ -2154,6 +4357,21 @@ class ViewerWindow(BaseAppWindow):
         self.spin_model.setValue(1)
         self.spin_model.setEnabled(self.n_models > 1)
         self.spin_model.blockSignals(False)
+
+        if self.n_models > 1:
+            try:
+                self.trajectory = Trajectory.from_structure_text(
+                    text, filename_hint=filename_hint or label, base_atoms=self.atoms, label=label
+                )
+            except Exception:
+                self.trajectory = None
+        else:
+            self.trajectory = None
+
+        self.current_frame = 0
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
+        self.update_trajectory_ui_state()
 
         self.last_load_info = {
             'base_label': label,
@@ -2171,13 +4389,25 @@ class ViewerWindow(BaseAppWindow):
     def on_model_changed(self, model_num):
         if not self.raw_structure_text or self.n_models <= 1:
             return
-        atoms, _ = parse_structure_text(self.raw_structure_text, model=model_num)
+        frame_idx = model_num - 1
+        if hasattr(self, 'trajectory') and self.trajectory is not None and self.trajectory.n_frames > 1:
+            self.set_trajectory_frame(frame_idx)
+            return
+        atoms, rep = parse_structure_text(self.raw_structure_text, model=model_num)
         if not atoms:
             return
         self.atoms = atoms
+        if rep:
+            self.last_parse_report = rep
         self.bonds = PDBParser.find_bonds(self.atoms)
+        self.clear_ruler()
+        max_idx = max(0, len(self.atoms) - 1)
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+            sp.setRange(0, max_idx)
         self.clear_selection()
         self.update_sel_values()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.load_atoms(self.atoms)
         base = self.last_load_info.get('base_label', self.last_load_info['label'].split(' [')[0])
         self.last_load_info = {
             'base_label': base,
@@ -2191,6 +4421,8 @@ class ViewerWindow(BaseAppWindow):
         self.rebuild_scene()
 
     def _clear_scene_actors(self):
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
         if self.main_mesh_actor is not None:
             try:
                 self.plotter.remove_actor(self.main_mesh_actor)
@@ -2203,9 +4435,18 @@ class ViewerWindow(BaseAppWindow):
             except Exception:
                 pass
             self.silhouette_actor = None
+        self._remove_highlight_actor()
         self._remove_selection_actor()
+        self._clear_interactions_actor()
+        self._clear_ruler_actors()
+        self._clear_docking_actors()
         try:
             self.plotter.remove_legend()
+        except Exception:
+            pass
+        try:
+            for bar_title in list(self.plotter.scalar_bars.keys()):
+                self.plotter.remove_scalar_bar(bar_title)
         except Exception:
             pass
 
@@ -2213,6 +4454,8 @@ class ViewerWindow(BaseAppWindow):
         if self.rebuild_timer.isActive():
             self.rebuild_timer.stop()
         if not self.atoms:
+            if self.docking_poses:
+                self.render_docking_poses(render=True)
             return
 
         self._clear_scene_actors()
@@ -2231,6 +4474,7 @@ class ViewerWindow(BaseAppWindow):
             cats.add('solvent')
         active_indices = [i for i, a in enumerate(self.atoms) if a.get('category') in cats]
         if not active_indices:
+            self.current_mesh_result = None
             self.current_mesh = None
             self.refresh_overview()
             return self.plotter.render()
@@ -2250,16 +4494,27 @@ class ViewerWindow(BaseAppWindow):
             smooth_iters=smt
         )
         res = build_mesh(self.atoms, self.bonds, active_indices, params)
+        self.current_mesh_result = res
+        self.current_mesh = None
         if res is not None:
-            self.current_mesh = res.tmesh
             self.current_centroid = res.centroid
 
-            mesh_kwargs = {
-                'scalars': "RGB",
-                'rgb': True,
-                'show_edges': False,
-                'opacity': 1.0,
-            }
+            if c_mode == 6:  # ⚡ Elektrostatik Potansiyel (ESP)
+                mesh_kwargs = {
+                    'scalars': 'ESP',
+                    'cmap': ['#ef4444', '#ffffff', '#3b82f6'],
+                    'clim': [-10.0, 10.0],
+                    'show_edges': False,
+                    'opacity': 1.0,
+                    'show_scalar_bar': False,
+                }
+            else:
+                mesh_kwargs = {
+                    'scalars': "RGB",
+                    'rgb': True,
+                    'show_edges': False,
+                    'opacity': 1.0,
+                }
             if s_mode == 0:  # ✨ Cinematic PBR (Studio)
                 mesh_kwargs.update({
                     'pbr': True,
@@ -2305,6 +4560,8 @@ class ViewerWindow(BaseAppWindow):
                 })
 
             self.main_mesh_actor = self.plotter.add_mesh(res.poly, **mesh_kwargs)
+            if hasattr(self, '_trajectory_vtk_cache') and hasattr(self, 'current_frame'):
+                self._trajectory_vtk_cache[self.current_frame] = numpy_to_vtk(res.poly.points, deep=True)
             if s_mode == 3:
                 sil_col = '#e2e8f0' if self.is_dark_bg else '#0f172a'
                 try:
@@ -2342,27 +4599,617 @@ class ViewerWindow(BaseAppWindow):
                 ["< 50 (Very Low)", adjust_saturation(PLDDT_BINS[3][1], sat)],
             ]
             self.plotter.add_legend(labels=legs, loc='upper right', bcolor=None)
+        elif c_mode == 6 and len(filt) > 0:
+            title_text = "ESP (k_B T / e)"
+            txt_color = '#0f172a' if not self.is_dark_bg else '#e2e8f0'
+            try:
+                self.plotter.add_scalar_bar(
+                    title=title_text,
+                    n_labels=5,
+                    color=txt_color,
+                    italic=False,
+                    bold=False,
+                    title_font_size=12,
+                    label_font_size=10,
+                )
+            except Exception:
+                pass
+        elif c_mode == 7 and len(filt) > 0:
+            if self.lang == 'tr':
+                legs = [
+                    [">= %50 RSA (Suya Açık)", adjust_saturation(RSA_BINS[0][1], sat)],
+                    ["%20 - 50 RSA (Orta Erişilebilir)", adjust_saturation(RSA_BINS[1][1], sat)],
+                    ["< %20 RSA (Gömülü Çekirdek)", adjust_saturation(RSA_BINS[2][1], sat)],
+                ]
+            else:
+                legs = [
+                    [">= 50% RSA (Highly Exposed)", adjust_saturation(RSA_BINS[0][1], sat)],
+                    ["20 - 50% RSA (Partially Exposed)", adjust_saturation(RSA_BINS[1][1], sat)],
+                    ["< 20% RSA (Buried Core)", adjust_saturation(RSA_BINS[2][1], sat)],
+                ]
+            self.plotter.add_legend(labels=legs, loc='upper right', bcolor=None)
 
         self.render_selection()
+        if self.chk_interactions.isChecked():
+            self.render_interactions()
+        if self.ruler_selected_atoms:
+            self.render_ruler()
+        if self.docking_poses:
+            self.render_docking_poses(render=False)
         self.plotter.render()
         self.refresh_overview()
 
+    def _clear_interactions_actor(self):
+        if self.interactions_actor is not None:
+            try:
+                self.plotter.remove_actor(self.interactions_actor)
+            except Exception:
+                pass
+            self.interactions_actor = None
+        if hasattr(self, 'interactions_actors') and self.interactions_actors:
+            for act in self.interactions_actors:
+                try:
+                    self.plotter.remove_actor(act)
+                except Exception:
+                    pass
+            self.interactions_actors.clear()
+
+    def toggle_interactions(self, *_):
+        if self.chk_interactions.isChecked():
+            self.render_interactions()
+        else:
+            self._clear_interactions_actor()
+            self.plotter.render()
+
+    def render_interactions(self):
+        self._clear_interactions_actor()
+        if not self.atoms or not self.chk_interactions.isChecked():
+            self.plotter.render()
+            return
+
+        inter = detect_non_covalent_interactions(self.atoms)
+        thk = self.slider_thick.value() / 100.0
+
+        # 1. Disulfide bridges (Yellow)
+        disulfides = inter.get('disulfide_bridges', [])
+        if disulfides:
+            pts = []
+            lines = []
+            cur_p = 0
+            for item in disulfides:
+                a1, a2 = item.get('atom1'), item.get('atom2')
+                if a1 and a2:
+                    p1 = np.array([a1['x'], a1['y'], a1['z']], float) - self.current_centroid
+                    p2 = np.array([a2['x'], a2['y'], a2['z']], float) - self.current_centroid
+                    pts.extend([p1, p2])
+                    lines.extend([2, cur_p, cur_p + 1])
+                    cur_p += 2
+            if pts:
+                poly = pv.PolyData(np.array(pts, float), lines=np.array(lines))
+                tube = poly.tube(radius=0.25 * thk, n_sides=8)
+                act = self.plotter.add_mesh(tube, color='#fbbf24', opacity=0.95, lighting=False)
+                self.interactions_actors.append(act)
+                self.interactions_actor = act
+
+        # 2. Salt bridges (Cyan / Blue)
+        salts = inter.get('salt_bridges', [])
+        if salts:
+            pts = []
+            lines = []
+            cur_p = 0
+            for item in salts:
+                a1, a2 = item.get('atom1'), item.get('atom2')
+                if a1 and a2:
+                    p1 = np.array([a1['x'], a1['y'], a1['z']], float) - self.current_centroid
+                    p2 = np.array([a2['x'], a2['y'], a2['z']], float) - self.current_centroid
+                    pts.extend([p1, p2])
+                    lines.extend([2, cur_p, cur_p + 1])
+                    cur_p += 2
+            if pts:
+                poly = pv.PolyData(np.array(pts, float), lines=np.array(lines))
+                tube = poly.tube(radius=0.18 * thk, n_sides=8)
+                act = self.plotter.add_mesh(tube, color='#38bdf8', opacity=0.85, lighting=False)
+                self.interactions_actors.append(act)
+
+        # 3. Hydrogen bonds (Green)
+        hbonds = inter.get('hydrogen_bonds', [])
+        if hbonds:
+            pts = []
+            lines = []
+            cur_p = 0
+            for item in hbonds:
+                a1, a2 = item.get('atom1'), item.get('atom2')
+                if a1 and a2:
+                    p1 = np.array([a1['x'], a1['y'], a1['z']], float) - self.current_centroid
+                    p2 = np.array([a2['x'], a2['y'], a2['z']], float) - self.current_centroid
+                    pts.extend([p1, p2])
+                    lines.extend([2, cur_p, cur_p + 1])
+                    cur_p += 2
+            if pts:
+                poly = pv.PolyData(np.array(pts, float), lines=np.array(lines))
+                tube = poly.tube(radius=0.14 * thk, n_sides=8)
+                act = self.plotter.add_mesh(tube, color='#4ade80', opacity=0.80, lighting=False)
+                self.interactions_actors.append(act)
+
+        self.plotter.render()
+
+    def _clear_ruler_actors(self):
+        if hasattr(self, 'ruler_actors') and self.ruler_actors:
+            for act in self.ruler_actors:
+                try:
+                    self.plotter.remove_actor(act)
+                except Exception:
+                    pass
+            self.ruler_actors.clear()
+
+    def clear_ruler(self):
+        self.ruler_selected_atoms = []
+        self._clear_ruler_actors()
+        self.update_ruler_display()
+        self.plotter.render()
+
+    def on_ruler_mode_changed(self, *_):
+        mode = self.combo_ruler_mode.currentIndex()
+        self.lbl_ruler_atom3.setVisible(mode == 1)
+        self.spin_ruler_a3.setVisible(mode == 1)
+        if mode == 0 and len(self.ruler_selected_atoms) > 2:
+            self.ruler_selected_atoms = self.ruler_selected_atoms[:2]
+        self.update_ruler_display()
+        self.render_ruler()
+
+    def on_scene_point_picked(self, point):
+        if not self.atoms or point is None:
+            return
+        try:
+            if isinstance(point, (int, np.integer)):
+                nearest_idx = int(point)
+                if 0 <= nearest_idx < len(self.atoms):
+                    self.add_ruler_atom(nearest_idx)
+                    self.sync_sequence_to_atom(nearest_idx)
+                return
+            pt = np.asarray(point, dtype=float) + self.current_centroid
+            coords = np.array([[a['x'], a['y'], a['z']] for a in self.atoms], dtype=float)
+            dists = np.linalg.norm(coords - pt, axis=1)
+            nearest_idx = int(np.argmin(dists))
+            if dists[nearest_idx] < 6.0:
+                self.add_ruler_atom(nearest_idx)
+                self.sync_sequence_to_atom(nearest_idx)
+        except Exception:
+            pass
+
+    def sync_sequence_to_atom(self, atom_idx: int):
+        """Synchronize SequenceInspectorWidget when an atom is picked in the 3D scene."""
+        if not self.atoms or not (0 <= atom_idx < len(self.atoms)):
+            return None
+        a = self.atoms[atom_idx]
+        ch = a.get('chain') or 'A'
+        resi = int(a.get('resi', 0))
+        icode = a.get('icode', '') or ''
+        cell = None
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            cell = self.seq_inspector.scroll_to_residue(ch, resi, icode)
+            if cell is not None:
+                cmd = f"resi {cell.resi} and chain {cell.chain}"
+                self.select_from_sequence_inspector(cell.atom_indices, cmd, additive=False, zoom=False)
+                cell.set_focused(True)
+        return cell
+
+    def add_ruler_atom(self, atom_idx: int):
+        if not self.atoms or not (0 <= atom_idx < len(self.atoms)):
+            return
+        mode = self.combo_ruler_mode.currentIndex()
+        max_atoms = 2 if mode == 0 else 3
+        if len(self.ruler_selected_atoms) >= max_atoms:
+            self.ruler_selected_atoms = [atom_idx]
+        else:
+            self.ruler_selected_atoms.append(atom_idx)
+        self.update_ruler_display()
+        self.render_ruler()
+
+    def set_ruler_atoms(self, indices):
+        if not self.atoms:
+            return
+        mode = self.combo_ruler_mode.currentIndex()
+        max_atoms = 2 if mode == 0 else 3
+        valid = [i for i in indices if 0 <= i < len(self.atoms)]
+        self.ruler_selected_atoms = valid[:max_atoms]
+        self.update_ruler_display()
+        self.render_ruler()
+
+    def apply_ruler_spins(self):
+        if not self.atoms:
+            return
+        mode = self.combo_ruler_mode.currentIndex()
+        if mode == 0:
+            indices = [self.spin_ruler_a1.value(), self.spin_ruler_a2.value()]
+        else:
+            indices = [self.spin_ruler_a1.value(), self.spin_ruler_a2.value(), self.spin_ruler_a3.value()]
+        self.set_ruler_atoms(indices)
+
+    def update_ruler_display(self):
+        mode = self.combo_ruler_mode.currentIndex()
+        n = len(self.ruler_selected_atoms)
+
+        def _atom_desc(idx):
+            if 0 <= idx < len(self.atoms):
+                a = self.atoms[idx]
+                return f"#{idx} {a.get('chain', '')}:{a.get('res_name', '')}{a.get('resi', '')} ({a.get('name', '')})"
+            return "-"
+
+        a1_text = _atom_desc(self.ruler_selected_atoms[0]) if n > 0 else "-"
+        a2_text = _atom_desc(self.ruler_selected_atoms[1]) if n > 1 else "-"
+        a3_text = _atom_desc(self.ruler_selected_atoms[2]) if n > 2 else "-"
+
+        self.lbl_ruler_atom1.setText(self.t('lbl_ruler_atom1', atom=a1_text))
+        self.lbl_ruler_atom2.setText(self.t('lbl_ruler_atom2', atom=a2_text))
+        self.lbl_ruler_atom3.setText(self.t('lbl_ruler_atom3', atom=a3_text))
+        self.lbl_ruler_atom3.setVisible(mode == 1)
+        self.spin_ruler_a3.setVisible(mode == 1)
+
+        if n > 0 and self.ruler_selected_atoms[0] <= self.spin_ruler_a1.maximum():
+            self.spin_ruler_a1.setValue(self.ruler_selected_atoms[0])
+        if n > 1 and self.ruler_selected_atoms[1] <= self.spin_ruler_a2.maximum():
+            self.spin_ruler_a2.setValue(self.ruler_selected_atoms[1])
+        if n > 2 and self.ruler_selected_atoms[2] <= self.spin_ruler_a3.maximum():
+            self.spin_ruler_a3.setValue(self.ruler_selected_atoms[2])
+
+        if mode == 0:
+            if n == 2:
+                idx1, idx2 = self.ruler_selected_atoms[0], self.ruler_selected_atoms[1]
+                p1 = np.array([self.atoms[idx1]['x'], self.atoms[idx1]['y'], self.atoms[idx1]['z']], float)
+                p2 = np.array([self.atoms[idx2]['x'], self.atoms[idx2]['y'], self.atoms[idx2]['z']], float)
+                dist = compute_distance(p1, p2)
+                self.lbl_ruler_result.setText(self.t('lbl_ruler_result_dist', dist=dist))
+            else:
+                self.lbl_ruler_result.setText(self.t('lbl_ruler_empty'))
+        else:
+            if n == 3:
+                idx1, idx2, idx3 = self.ruler_selected_atoms[0], self.ruler_selected_atoms[1], self.ruler_selected_atoms[2]
+                p1 = np.array([self.atoms[idx1]['x'], self.atoms[idx1]['y'], self.atoms[idx1]['z']], float)
+                p2 = np.array([self.atoms[idx2]['x'], self.atoms[idx2]['y'], self.atoms[idx2]['z']], float)
+                p3 = np.array([self.atoms[idx3]['x'], self.atoms[idx3]['y'], self.atoms[idx3]['z']], float)
+                ang = compute_angle(p1, p2, p3)
+                d1 = compute_distance(p1, p2)
+                d2 = compute_distance(p2, p3)
+                self.lbl_ruler_result.setText(self.t('lbl_ruler_result_angle', angle=ang, d1=d1, d2=d2))
+            else:
+                self.lbl_ruler_result.setText(self.t('lbl_ruler_empty'))
+
+    def render_ruler(self):
+        self._clear_ruler_actors()
+        if not self.atoms or not self.ruler_selected_atoms:
+            self.plotter.render()
+            return
+
+        thk = self.slider_thick.value() / 100.0
+        coords = []
+        for idx in self.ruler_selected_atoms:
+            if idx < len(self.atoms):
+                a = self.atoms[idx]
+                coords.append(np.array([a['x'], a['y'], a['z']], float) - self.current_centroid)
+        if not coords:
+            return
+
+        pts = np.array(coords, float)
+        poly = pv.PolyData(pts)
+        sphere = pv.Sphere(radius=1.8 * thk, theta_resolution=12, phi_resolution=12)
+        spheres_mesh = poly.glyph(geom=sphere, orient=False, scale=False)
+        act1 = self.plotter.add_mesh(spheres_mesh, color='#facc15', lighting=False)
+        self.ruler_actors.append(act1)
+
+        if len(pts) >= 2:
+            if len(pts) == 2:
+                lines = np.array([2, 0, 1])
+            else:
+                lines = np.array([2, 0, 1, 2, 1, 2])
+            line_poly = pv.PolyData(pts, lines=lines)
+            tube_mesh = line_poly.tube(radius=0.22 * thk, n_sides=8)
+            act2 = self.plotter.add_mesh(tube_mesh, color='#38bdf8', lighting=False)
+            self.ruler_actors.append(act2)
+
+        self.plotter.render()
+
+    # ==============================================
+    # Moleküler Yerleştirme (Docking Pose Viewer)
+    # ==============================================
+    def open_pdbqt_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self.t('btn_load_pdbqt'),
+            "",
+            "AutoDock PDBQT Files (*.pdbqt *.pdb *.txt)"
+        )
+        if path:
+            self.load_pdbqt_file(path)
+
+    def load_pdbqt_file(self, path: str):
+        try:
+            with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                text = f.read()
+        except OSError as e:
+            QMessageBox.critical(self, self.t('dlg_error'), str(e))
+            return []
+        return self.load_pdbqt_text(text, label=os.path.basename(path))
+
+    def load_pdbqt_text(self, text: str, label: str = "ligand_out.pdbqt"):
+        poses = parse_pdbqt_text(text)
+        if not poses:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_no_atoms'))
+            return []
+
+        self.docking_poses = poses
+        self.docking_filename = label
+        self.docking_pose_colors = compute_pose_colors(poses)
+
+        best_idx = min(range(len(poses)), key=lambda idx: poses[idx].affinity)
+        best_aff = poses[best_idx].affinity
+
+        self._updating_docking_table = True
+        try:
+            self.tbl_docking.setRowCount(len(poses))
+            best_bg = QBrush(QColor('#14532d'))
+            best_fg = QBrush(QColor('#4ade80'))
+
+            for r, pose in enumerate(poses):
+                it_mode = QTableWidgetItem(f"{pose.model_index}")
+                it_aff = QTableWidgetItem(f"{pose.affinity:.2f}")
+                it_rmsd = QTableWidgetItem(f"{pose.rmsd_lb:.3f}")
+                it_vis = QTableWidgetItem()
+                it_vis.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                it_vis.setCheckState(Qt.Checked if r == best_idx else Qt.Unchecked)
+
+                for it in (it_mode, it_aff, it_rmsd):
+                    it.setTextAlignment(Qt.AlignCenter)
+
+                if r == best_idx:
+                    for it in (it_mode, it_aff, it_rmsd, it_vis):
+                        it.setBackground(best_bg)
+                        it.setForeground(best_fg)
+                        fnt = it.font()
+                        fnt.setBold(True)
+                        it.setFont(fnt)
+
+                self.tbl_docking.setItem(r, 0, it_mode)
+                self.tbl_docking.setItem(r, 1, it_aff)
+                self.tbl_docking.setItem(r, 2, it_rmsd)
+                self.tbl_docking.setItem(r, 3, it_vis)
+
+            self.tbl_docking.selectRow(best_idx)
+        finally:
+            self._updating_docking_table = False
+
+        self.lbl_docking_status.setText(
+            self.t('docking_status_loaded', count=len(poses), source=label, best=best_aff)
+        )
+
+        if not self.atoms and poses[best_idx].atoms:
+            pts = np.array([[a['x'], a['y'], a['z']] for a in poses[best_idx].atoms], dtype=float)
+            self.current_centroid = pts.mean(axis=0)
+            self.configure_3d_shading(reset_camera=True)
+
+        self.update_docking_scene(focus_row=best_idx)
+        if not self.atoms:
+            self.plotter.reset_camera()
+        return poses
+
+    def select_docking_pose(self, row: int, exclusive: bool = True):
+        if row < 0 or row >= len(self.docking_poses):
+            return
+        self._updating_docking_table = True
+        try:
+            for r in range(self.tbl_docking.rowCount()):
+                it_vis = self.tbl_docking.item(r, 3)
+                if it_vis is not None:
+                    if r == row:
+                        it_vis.setCheckState(Qt.Checked)
+                    elif exclusive:
+                        it_vis.setCheckState(Qt.Unchecked)
+            self.tbl_docking.selectRow(row)
+        finally:
+            self._updating_docking_table = False
+        self.update_docking_scene(focus_row=row)
+
+    def on_docking_cell_clicked(self, row: int, col: int):
+        if self._updating_docking_table or not self.docking_poses:
+            return
+        if col != 3:
+            self.select_docking_pose(row, exclusive=True)
+
+    def on_docking_selection_changed(self):
+        if self._updating_docking_table or not self.docking_poses:
+            return
+        row = self.tbl_docking.currentRow()
+        if 0 <= row < len(self.docking_poses):
+            checked_rows = [
+                r for r in range(self.tbl_docking.rowCount())
+                if self.tbl_docking.item(r, 3) is not None
+                and self.tbl_docking.item(r, 3).checkState() == Qt.Checked
+            ]
+            if len(checked_rows) <= 1:
+                self._updating_docking_table = True
+                try:
+                    for r in range(self.tbl_docking.rowCount()):
+                        it_vis = self.tbl_docking.item(r, 3)
+                        if it_vis is not None:
+                            it_vis.setCheckState(Qt.Checked if r == row else Qt.Unchecked)
+                finally:
+                    self._updating_docking_table = False
+            self.update_docking_scene(focus_row=row)
+
+    def on_docking_item_changed(self, item):
+        if self._updating_docking_table or not self.docking_poses:
+            return
+        if item is not None and item.column() == 3:
+            self.update_docking_scene(focus_row=item.row())
+
+    def check_all_docking_poses(self):
+        if not self.docking_poses:
+            return
+        self._updating_docking_table = True
+        try:
+            for r in range(self.tbl_docking.rowCount()):
+                it_vis = self.tbl_docking.item(r, 3)
+                if it_vis is not None:
+                    it_vis.setCheckState(Qt.Checked)
+        finally:
+            self._updating_docking_table = False
+        self.update_docking_scene()
+
+    def clear_docking_poses(self):
+        self.docking_poses = []
+        self.docking_pose_colors = []
+        self.docking_filename = ""
+        self._updating_docking_table = True
+        try:
+            self.tbl_docking.setRowCount(0)
+        finally:
+            self._updating_docking_table = False
+        self.lbl_docking_status.setText(self.t('docking_status_empty'))
+        self.lbl_docking_contacts.setText("")
+        self._clear_docking_actors()
+        self.plotter.render()
+
+    def get_active_docking_poses(self):
+        if not self.docking_poses:
+            return []
+        active = []
+        for r in range(min(len(self.docking_poses), self.tbl_docking.rowCount())):
+            it_vis = self.tbl_docking.item(r, 3)
+            if it_vis is not None and it_vis.checkState() == Qt.Checked:
+                active.append((r, self.docking_poses[r]))
+        if not active:
+            cur = self.tbl_docking.currentRow()
+            if 0 <= cur < len(self.docking_poses):
+                active.append((cur, self.docking_poses[cur]))
+        return active
+
+    def _clear_docking_actors(self):
+        if hasattr(self, 'docking_pose_actors') and self.docking_pose_actors:
+            for act in self.docking_pose_actors:
+                try:
+                    self.plotter.remove_actor(act)
+                except Exception:
+                    pass
+            self.docking_pose_actors.clear()
+        if hasattr(self, 'docking_hbond_actors') and self.docking_hbond_actors:
+            for act in self.docking_hbond_actors:
+                try:
+                    self.plotter.remove_actor(act)
+                except Exception:
+                    pass
+            self.docking_hbond_actors.clear()
+
+    def update_docking_scene(self, focus_row=None):
+        self.render_docking_poses(focus_row=focus_row, render=True)
+
+    def render_docking_poses(self, focus_row=None, render: bool = True):
+        self._clear_docking_actors()
+        if not self.docking_poses:
+            if render:
+                self.plotter.render()
+            return
+
+        active_pairs = self.get_active_docking_poses()
+        if not active_pairs:
+            self.lbl_docking_contacts.setText("")
+            if render:
+                self.plotter.render()
+            return
+
+        if len(self.plotter.renderer.lights) == 0:
+            self.configure_3d_shading(reset_camera=False)
+
+        if not self.atoms and active_pairs[0][1].atoms:
+            pts = np.array([[a['x'], a['y'], a['z']] for a in active_pairs[0][1].atoms], dtype=float)
+            self.current_centroid = pts.mean(axis=0)
+
+        thk = self.slider_thick.value() / 100.0
+        if not self.docking_pose_colors or len(self.docking_pose_colors) != len(self.docking_poses):
+            self.docking_pose_colors = compute_pose_colors(self.docking_poses)
+
+        for r_idx, pose in active_pairs:
+            col_rgb = self.docking_pose_colors[r_idx]
+            poly = build_pose_stick_mesh(
+                pose,
+                centroid=self.current_centroid,
+                color_rgb=col_rgb,
+                thickness=thk
+            )
+            if poly is not None and poly.n_points > 0:
+                act = self.plotter.add_mesh(
+                    poly,
+                    scalars='RGB',
+                    rgb=True,
+                    opacity=0.8,
+                    smooth_shading=True,
+                    lighting=True
+                )
+                self.docking_pose_actors.append(act)
+
+        # Receptor binding pocket & intermolecular H-bond update
+        if self.atoms:
+            target_poses = [p for _, p in active_pairs]
+            if focus_row is not None and 0 <= focus_row < len(self.docking_poses):
+                if any(r == focus_row for r, _ in active_pairs):
+                    target_poses = [self.docking_poses[focus_row]]
+
+            contact_info = analyze_pose_contacts(self.atoms, target_poses, pocket_cutoff=4.5, hbond_cutoff=3.5)
+            self.docking_last_contacts = contact_info
+            pocket_residues = contact_info['pocket_residues']
+            all_hbonds = contact_info['hbonds']
+
+            self.selected_indices = set(contact_info['pocket_atom_indices'])
+            self.render_selection()
+            if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+                self.seq_inspector.sync_selection_from_indices(self.selected_indices)
+
+            if all_hbonds:
+                pts = []
+                lines = []
+                cur_p = 0
+                for hb in all_hbonds:
+                    a1, a2 = hb.get('atom1'), hb.get('atom2')
+                    if a1 and a2:
+                        p1 = np.array([a1['x'], a1['y'], a1['z']], float) - self.current_centroid
+                        p2 = np.array([a2['x'], a2['y'], a2['z']], float) - self.current_centroid
+                        pts.extend([p1, p2])
+                        lines.extend([2, cur_p, cur_p + 1])
+                        cur_p += 2
+                if pts:
+                    hb_poly = pv.PolyData(np.array(pts, float), lines=np.array(lines))
+                    hb_tube = hb_poly.tube(radius=0.16 * thk, n_sides=8)
+                    hb_act = self.plotter.add_mesh(hb_tube, color='#22d3ee', opacity=0.92, lighting=False)
+                    self.docking_hbond_actors.append(hb_act)
+
+            self.lbl_docking_contacts.setText(
+                self.t('docking_contacts_info', pocket=len(pocket_residues), hbonds=len(all_hbonds))
+            )
+        else:
+            self.lbl_docking_contacts.setText(
+                self.t('docking_contacts_no_receptor', active=len(active_pairs), total=len(self.docking_poses))
+            )
+
+        if render:
+            self.plotter.render()
+
     def export_mesh(self, ext):
-        if not self.current_mesh or len(self.current_mesh.vertices) == 0:
+        tmesh = self.current_mesh_result.tmesh if self.current_mesh_result is not None else self.current_mesh
+        if tmesh is None or len(tmesh.vertices) == 0:
             return QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_no_mesh'))
+        self.current_mesh = tmesh
         path, _ = QFileDialog.getSaveFileName(self, "Save 3D Print File", f"molecule.{ext}", f"Files (*.{ext})")
         if path:
             try:
-                self.current_mesh.fix_normals()
-                self.current_mesh.export(path)
+                tmesh.fix_normals()
+                tmesh.export(path)
                 QMessageBox.information(
                     self,
                     self.t('dlg_success'),
                     self.t(
                         'dlg_saved',
                         path=path,
-                        status=self.t('dlg_watertight') if self.current_mesh.is_watertight else self.t('dlg_not_watertight'),
-                        faces=len(self.current_mesh.faces)
+                        status=self.t('dlg_watertight') if tmesh.is_watertight else self.t('dlg_not_watertight'),
+                        faces=len(tmesh.faces)
                     )
                 )
             except Exception as e:
@@ -2391,6 +5238,210 @@ class ViewerWindow(BaseAppWindow):
             except Exception as e:
                 QMessageBox.critical(self, self.t('dlg_error'), str(e))
 
+    # -------------------------------------------------------------------------
+    # Trajectory & NMR Ensemble Playback Engine (60 FPS In-Place GPU Point Updates)
+    # -------------------------------------------------------------------------
+    def update_trajectory_ui_state(self):
+        """Update playback controls based on loaded trajectory state."""
+        if not hasattr(self, 'player_bar') or self.player_bar is None:
+            return
+        has_traj = hasattr(self, 'trajectory') and self.trajectory is not None and self.trajectory.n_frames > 1
+        self.player_bar.slider_scrubber.setEnabled(has_traj)
+        self.player_bar.btn_rewind.setEnabled(has_traj)
+        self.player_bar.btn_step_back.setEnabled(has_traj)
+        self.player_bar.btn_play.setEnabled(has_traj)
+        self.player_bar.btn_step_fwd.setEnabled(has_traj)
+        self.player_bar.btn_end.setEnabled(has_traj)
+        self.player_bar.btn_loop.setEnabled(has_traj)
+        self.player_bar.slider_fps.setEnabled(has_traj)
+
+        if has_traj:
+            n = self.trajectory.n_frames
+            self.player_bar.slider_scrubber.blockSignals(True)
+            self.player_bar.slider_scrubber.setRange(0, n - 1)
+            self.player_bar.slider_scrubber.setValue(0)
+            self.player_bar.slider_scrubber.blockSignals(False)
+            rmsd = self.trajectory.get_rmsd(0)
+            tr = (self.lang == 'tr')
+            self.player_bar.lbl_info.setText(
+                f"Kare: 1/{n} | RMSD: {rmsd:.2f} Å" if tr else f"Frame: 1/{n} | RMSD: {rmsd:.2f} Å"
+            )
+        else:
+            self.player_bar.slider_scrubber.setRange(0, 0)
+            self.player_bar.slider_scrubber.setValue(0)
+            tr = (self.lang == 'tr')
+            self.player_bar.lbl_info.setText("Tek Model" if tr else "Single Model")
+
+    def toggle_traj_play(self):
+        """Toggle playback between Play and Pause."""
+        if not hasattr(self, 'trajectory') or self.trajectory is None or self.trajectory.n_frames <= 1:
+            return
+        if self.traj_timer.isActive():
+            self.pause_trajectory()
+        else:
+            self.play_trajectory()
+
+    def play_trajectory(self):
+        """Start trajectory playback using QTimer."""
+        if not hasattr(self, 'trajectory') or self.trajectory is None or self.trajectory.n_frames <= 1:
+            return
+        fps = self.slider_fps.value() if hasattr(self, 'slider_fps') else 30
+        interval = max(1, int(1000.0 / fps))
+        self.traj_timer.setInterval(interval)
+        self.traj_timer.start()
+        self.btn_play.setText("⏸")
+        self.btn_play.setToolTip(self.t('traj_pause'))
+
+    def pause_trajectory(self):
+        """Pause trajectory playback."""
+        if hasattr(self, 'traj_timer') and self.traj_timer.isActive():
+            self.traj_timer.stop()
+        if hasattr(self, 'btn_play'):
+            self.btn_play.setText("▶")
+            self.btn_play.setToolTip(self.t('traj_play'))
+
+    def stop_trajectory(self):
+        """Stop playback and rewind to frame 0."""
+        self.pause_trajectory()
+        self.set_trajectory_frame(0)
+
+    def _on_traj_timer_tick(self):
+        """Handle timer timeout to advance to next frame."""
+        if not hasattr(self, 'trajectory') or self.trajectory is None or self.trajectory.n_frames <= 1:
+            self.pause_trajectory()
+            return
+        next_frame = self.current_frame + 1
+        if next_frame >= self.trajectory.n_frames:
+            if hasattr(self, 'btn_loop') and self.btn_loop.isChecked():
+                next_frame = 0
+            else:
+                self.pause_trajectory()
+                return
+        self.set_trajectory_frame(next_frame)
+
+    def on_traj_rewind(self):
+        """Rewind to the first frame (0)."""
+        self.set_trajectory_frame(0)
+
+    def on_traj_end(self):
+        """Jump to the last frame."""
+        if hasattr(self, 'trajectory') and self.trajectory is not None:
+            self.set_trajectory_frame(self.trajectory.n_frames - 1)
+
+    def on_traj_prev_frame(self):
+        """Step one frame backward."""
+        if hasattr(self, 'trajectory') and self.trajectory is not None:
+            self.set_trajectory_frame(max(0, self.current_frame - 1))
+
+    def on_traj_next_frame(self):
+        """Step one frame forward."""
+        if hasattr(self, 'trajectory') and self.trajectory is not None:
+            self.set_trajectory_frame(min(self.trajectory.n_frames - 1, self.current_frame + 1))
+
+    def on_scrubber_changed(self, value: int):
+        """Handle scrubber slider change for immediate frame seeking."""
+        self.set_trajectory_frame(value)
+
+    def on_traj_fps_changed(self, value: int):
+        """Update playback speed (1-60 FPS)."""
+        if hasattr(self, 'player_bar') and hasattr(self.player_bar, 'lbl_fps_val'):
+            self.player_bar.lbl_fps_val.setText(str(value))
+        if hasattr(self, 'traj_timer') and self.traj_timer.isActive():
+            self.traj_timer.setInterval(max(1, int(1000.0 / value)))
+
+    def set_trajectory_frame(self, frame_idx: int):
+        """Set active frame and update mesh points directly in-place on GPU."""
+        if not hasattr(self, 'trajectory') or self.trajectory is None:
+            return
+        if frame_idx < 0 or frame_idx >= self.trajectory.n_frames:
+            return
+        self.current_frame = frame_idx
+
+        # GPU In-Place Point Updates
+        self._apply_frame_points(frame_idx)
+
+        # Synchronize UI components without signal feedback loops
+        if hasattr(self, 'slider_scrubber'):
+            self.slider_scrubber.blockSignals(True)
+            self.slider_scrubber.setValue(frame_idx)
+            self.slider_scrubber.blockSignals(False)
+
+        if hasattr(self, 'spin_model'):
+            self.spin_model.blockSignals(True)
+            self.spin_model.setValue(frame_idx + 1)
+            self.spin_model.blockSignals(False)
+
+        rmsd = self.trajectory.get_rmsd(frame_idx)
+        k = frame_idx + 1
+        total = self.trajectory.n_frames
+        if hasattr(self, 'lbl_traj_info'):
+            info_txt = (
+                f"Kare: {k}/{total} | RMSD: {rmsd:.2f} Å" if self.lang == 'tr'
+                else f"Frame: {k}/{total} | RMSD: {rmsd:.2f} Å"
+            )
+            self.lbl_traj_info.setText(info_txt)
+
+        if self.last_load_info:
+            base = self.last_load_info.get('base_label', self.last_load_info['label'].split(' [')[0])
+            self.last_load_info['label'] = f"{base} [Model {k}/{total}]"
+            self.lbl_status.setText(self.t('status_loaded', **self.last_load_info))
+
+    def _apply_frame_points(self, frame_idx: int):
+        """Direct in-place GPU vertex update without scene rebuild or actor allocation."""
+        if self.main_mesh_actor is None or not hasattr(self, 'trajectory') or self.trajectory is None:
+            return
+
+        vtk_pts = self._trajectory_vtk_cache.get(frame_idx)
+        if vtk_pts is None:
+            frame_atoms = self.trajectory.get_frame_atoms(frame_idx)
+            cats = set()
+            if self.chk_polymer.isChecked():
+                cats.add('polymer')
+            if self.chk_organic.isChecked():
+                cats.add('organic')
+            if self.chk_inorganic.isChecked():
+                cats.add('inorganic')
+            if self.chk_solvent.isChecked():
+                cats.add('solvent')
+            active_indices = [i for i, a in enumerate(frame_atoms) if a.get('category') in cats]
+            if active_indices:
+                r_mode = self.combo_rep.currentIndex()
+                c_mode = self.combo_color.currentIndex()
+                thk = self.slider_thick.value() / 100.0
+                sat = self.slider_sat.value() / 100.0
+                smt = self.slider_smooth.value()
+                params = MeshParams(
+                    rep=r_mode,
+                    color_mode=c_mode,
+                    thickness=thk,
+                    saturation=sat,
+                    smooth_iters=smt
+                )
+                res_frame = build_mesh(
+                    frame_atoms, self.bonds, active_indices, params, centroid=self.current_centroid
+                )
+                if res_frame is not None and res_frame.poly is not None:
+                    vtk_pts = numpy_to_vtk(res_frame.poly.points, deep=True)
+                    self._trajectory_vtk_cache[frame_idx] = vtk_pts
+
+        if vtk_pts is not None:
+            mapper = self.main_mesh_actor.GetMapper()
+            if mapper is not None:
+                inp = mapper.GetInput()
+                if inp is not None and inp.GetPoints() is not None:
+                    inp.GetPoints().SetData(vtk_pts)
+                    inp.Modified()
+                    self.plotter.render()
+
+        # Update in-memory atom coordinates for inspection / ruler / selections
+        frame_coords = self.trajectory.get_frame_coords(frame_idx)
+        for i, a in enumerate(self.atoms):
+            if i < len(frame_coords):
+                a['x'] = float(frame_coords[i, 0])
+                a['y'] = float(frame_coords[i, 1])
+                a['z'] = float(frame_coords[i, 2])
+                a['model'] = frame_idx + 1
+
 
 if __name__ == "__main__":
     try:
@@ -2415,7 +5466,6 @@ if __name__ == "__main__":
     splash.showMessage("Yoda Studio is Starting...", Qt.AlignBottom | Qt.AlignCenter, Qt.white)
     splash.show()
     app.processEvents()
-    time.sleep(1.5)
 
     home_window = HomeWindow()
     home_window.show()

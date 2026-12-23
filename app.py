@@ -2,9 +2,13 @@ import sys
 import os
 import re
 import html as _html
+import hashlib
+import threading
 import time
 import ctypes
 import colorsys
+from collections import OrderedDict
+from typing import Any
 import requests
 import numpy as np
 from PySide6.QtWidgets import (
@@ -13,10 +17,10 @@ from PySide6.QtWidgets import (
     QFileDialog, QMessageBox, QGroupBox, QScrollArea, QSplitter,
     QSpinBox, QDoubleSpinBox, QSplashScreen, QTextBrowser, QTextEdit,
     QTabBar, QFrame, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView
+    QAbstractItemView, QProgressBar
 )
 from PySide6.QtGui import QPixmap, QIcon, QImage, QPainter, QColor, QBrush, QAction, QKeySequence
-from PySide6.QtCore import Qt, QTimer, QThread, Signal, QByteArray, QEvent
+from PySide6.QtCore import Qt, QTimer, QThread, QObject, QRunnable, QThreadPool, Signal, QByteArray, QEvent
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
 import pyvista as pv
@@ -371,7 +375,15 @@ TRANSLATIONS = {
         'morph_summary_ready': "Trajectory Ready: {frames} frames | {atoms} matched atoms | Endpoints RMSD: {rmsd} Å",
         'morph_err_missing_structures': "Please provide both Structure A and Structure B.",
         'morph_err_failed': "Conformational morphing failed:",
-        'morph_saved_success': "Multi-model PDB successfully saved:"
+        'morph_saved_success': "Multi-model PDB successfully saved:",
+        'btn_cancel_task': "Cancel",
+        'status_computing_scene': "Building 3D scene...",
+        'status_loading_structure': "Loading structure...",
+        'status_computing_report': "Computing biophysical report...",
+        'status_computing_interactions': "Analyzing non-covalent interactions...",
+        'status_computing_docking': "Updating docking poses...",
+        'status_computing_msa': "Running Multiple Sequence Alignment...",
+        'status_task_cancelled': "Cancelled"
     },
     'tr': {
         'app_title': "Yoda Studio",
@@ -637,7 +649,15 @@ TRANSLATIONS = {
         'morph_summary_ready': "Yörünge Hazır: {frames} kare | {atoms} eşleşen atom | Uç Nokta RMSD: {rmsd} Å",
         'morph_err_missing_structures': "Lütfen hem Yapı A hem de Yapı B'yi yükleyin.",
         'morph_err_failed': "Konformasyonel geçiş hesaplanamadı:",
-        'morph_saved_success': "Çok modelli PDB başarıyla kaydedildi:"
+        'morph_saved_success': "Çok modelli PDB başarıyla kaydedildi:",
+        'btn_cancel_task': "İptal",
+        'status_computing_scene': "3B sahne oluşturuluyor...",
+        'status_loading_structure': "Yapı yükleniyor...",
+        'status_computing_report': "Biyofiziksel rapor hesaplanıyor...",
+        'status_computing_interactions': "Kovalent olmayan etkileşimler analiz ediliyor...",
+        'status_computing_docking': "Docking pozları güncelleniyor...",
+        'status_computing_msa': "Çoklu Dizi Hizalama (MSA) hesaplanıyor...",
+        'status_task_cancelled': "İptal edildi"
     }
 }
 
@@ -704,6 +724,221 @@ def get_app_icon():
 def adjust_saturation(rgb, factor):
     h, s, v = colorsys.rgb_to_hsv(*rgb)
     return colorsys.hsv_to_rgb(h, float(np.clip(s * factor, 0.0, 1.0)), v)
+
+
+# =====================================================================
+# Asenkron Hesaplama Altyapısı (QThreadPool / QRunnable + CancelToken + LRU)
+# =====================================================================
+class TaskCancelledError(Exception):
+    """Raised internally when a background ComputeWorker detects cancellation."""
+
+
+class CancelToken:
+    """Thread-safe cooperative cancellation token tagged with a generation id."""
+
+    def __init__(self, generation: int = 0):
+        self.generation = int(generation)
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def check(self) -> None:
+        if self._event.is_set():
+            raise TaskCancelledError()
+
+
+class ComputeWorkerSignals(QObject):
+    """Qt signals for ComputeWorker (delivered to the main GUI thread)."""
+
+    result_ready = Signal(int, object)
+    error = Signal(int, str)
+    cancelled = Signal(int)
+    progress = Signal(int, str)
+    finished = Signal(int)
+
+
+class ComputeWorker(QRunnable):
+    """Generic QRunnable background worker that computes pure data off the GUI thread.
+
+    Workers must NEVER touch QWidget, self.plotter, vtkActor, or live VTK scenes.
+    """
+
+    def __init__(
+        self,
+        fn,
+        *args,
+        generation: int = 0,
+        cancel_token: CancelToken | None = None,
+        pass_token: bool = False,
+        **kwargs,
+    ):
+        super().__init__()
+        self.setAutoDelete(True)
+        self.fn = fn
+        self.args = args
+        self.kwargs = kwargs
+        self.generation = int(generation)
+        self.cancel_token = cancel_token if cancel_token is not None else CancelToken(generation)
+        self.pass_token = pass_token
+        self.signals = ComputeWorkerSignals()
+
+    def _safe_emit(self, sig, *payload) -> None:
+        try:
+            sig.emit(*payload)
+        except RuntimeError:
+            pass
+
+    def run(self) -> None:
+        try:
+            if self.cancel_token.is_cancelled():
+                self._safe_emit(self.signals.cancelled, self.generation)
+                return
+            call_kwargs = dict(self.kwargs)
+            if self.pass_token:
+                call_kwargs['cancel_token'] = self.cancel_token
+            result = self.fn(*self.args, **call_kwargs)
+            if self.cancel_token.is_cancelled():
+                self._safe_emit(self.signals.cancelled, self.generation)
+                return
+            self._safe_emit(self.signals.result_ready, self.generation, result)
+        except TaskCancelledError:
+            self._safe_emit(self.signals.cancelled, self.generation)
+        except Exception as exc:
+            if self.cancel_token.is_cancelled():
+                self._safe_emit(self.signals.cancelled, self.generation)
+            else:
+                self._safe_emit(self.signals.error, self.generation, str(exc))
+        finally:
+            self._safe_emit(self.signals.finished, self.generation)
+
+
+def _estimate_vtk_entry_bytes(obj: Any) -> int:
+    """Estimate memory footprint in bytes for VTK arrays, PolyData, or NumPy arrays."""
+    if obj is None:
+        return 0
+    if isinstance(obj, np.ndarray):
+        return int(obj.nbytes)
+    if isinstance(obj, pv.DataSet):
+        total = 0
+        try:
+            pts = obj.points
+            if pts is not None:
+                total += int(pts.nbytes)
+        except Exception:
+            pass
+        try:
+            for name in obj.point_data.keys():
+                arr = obj.point_data[name]
+                if hasattr(arr, 'nbytes'):
+                    total += int(arr.nbytes)
+        except Exception:
+            pass
+        try:
+            if hasattr(obj, 'faces') and obj.faces is not None:
+                total += int(obj.faces.nbytes)
+            if hasattr(obj, 'lines') and obj.lines is not None:
+                total += int(obj.lines.nbytes)
+        except Exception:
+            pass
+        return max(total, 64)
+    # VTK data array (vtkDataArray)
+    if hasattr(obj, 'GetNumberOfTuples') and hasattr(obj, 'GetNumberOfComponents') and hasattr(obj, 'GetDataTypeSize'):
+        try:
+            return max(
+                int(obj.GetNumberOfTuples()) * int(obj.GetNumberOfComponents()) * int(obj.GetDataTypeSize()),
+                64,
+            )
+        except Exception:
+            pass
+    if isinstance(obj, (bytes, bytearray, memoryview)):
+        return len(obj)
+    return 64
+
+
+class TrajectoryVTKCache:
+    """Byte-bounded LRU cache (default 256 MB) for trajectory VTK point/mesh data."""
+
+    DEFAULT_MAX_BYTES = 256 * 1024 * 1024  # 256 MB
+
+    def __init__(self, max_bytes: int = DEFAULT_MAX_BYTES):
+        self.max_bytes = max(1, int(max_bytes))
+        self._data: OrderedDict[int, Any] = OrderedDict()
+        self._sizes: dict[int, int] = {}
+        self._current_bytes: int = 0
+
+    @property
+    def current_bytes(self) -> int:
+        return self._current_bytes
+
+    def get(self, key: int, default: Any = None) -> Any:
+        if key not in self._data:
+            return default
+        self._data.move_to_end(key)
+        return self._data[key]
+
+    def put(self, key: int, value: Any, nbytes: int | None = None) -> bool:
+        size = int(nbytes) if nbytes is not None else _estimate_vtk_entry_bytes(value)
+        size = max(0, size)
+        if key in self._data:
+            self._current_bytes -= self._sizes.pop(key, 0)
+            del self._data[key]
+        if size > self.max_bytes:
+            # Single entry exceeds cache budget: do not store so invariant holds.
+            return False
+        while self._data and (self._current_bytes + size > self.max_bytes):
+            old_key, _ = self._data.popitem(last=False)
+            self._current_bytes -= self._sizes.pop(old_key, 0)
+        self._data[key] = value
+        self._sizes[key] = size
+        self._current_bytes += size
+        return True
+
+    def __setitem__(self, key: int, value: Any) -> None:
+        self.put(key, value)
+
+    def __getitem__(self, key: int) -> Any:
+        if key not in self._data:
+            raise KeyError(key)
+        self._data.move_to_end(key)
+        return self._data[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def keys(self):
+        return self._data.keys()
+
+    def clear(self) -> None:
+        self._data.clear()
+        self._sizes.clear()
+        self._current_bytes = 0
+
+
+def _structure_cache_key(atoms: list[dict]) -> str:
+    """Compute a fast deterministic cache key for a structure's coordinates and atom identity."""
+    if not atoms:
+        return "empty"
+    h = hashlib.blake2b(digest_size=16)
+    coords = np.empty((len(atoms), 3), dtype=np.float32)
+    meta_parts = []
+    for i, a in enumerate(atoms):
+        coords[i, 0] = float(a.get('x', 0.0))
+        coords[i, 1] = float(a.get('y', 0.0))
+        coords[i, 2] = float(a.get('z', 0.0))
+        meta_parts.append(
+            f"{a.get('chain', '')}:{a.get('resi', 0)}:{a.get('icode', '')}:"
+            f"{a.get('res_name', '')}:{a.get('name', '')}:{a.get('elem', '')}:{a.get('category', '')}"
+        )
+    h.update(coords.tobytes())
+    h.update("|".join(meta_parts).encode("utf-8", errors="ignore"))
+    return h.hexdigest()
 
 
 # =====================================================================
@@ -1011,8 +1246,18 @@ class MSAWindow(BaseAppWindow):
     def __init__(self, home_window, lang):
         super().__init__(home_window, lang)
         self.last_aligned = None
+        self.thread_pool = QThreadPool(self)
+        self._msa_gen = 0
+        self._msa_token: CancelToken | None = None
+        self._inflight_signals: set[QObject] = set()
         self.setup_ui()
         self.update_language()
+
+    def closeEvent(self, event):
+        self.cancel_msa()
+        self.thread_pool.clear()
+        self.thread_pool.waitForDone(5000)
+        super().closeEvent(event)
 
     def setup_ui(self):
         central = QWidget()
@@ -1029,7 +1274,7 @@ class MSAWindow(BaseAppWindow):
 
         row_btn = QHBoxLayout()
         self.btn_run = QPushButton()
-        self.btn_run.clicked.connect(self.run_msa)
+        self.btn_run.clicked.connect(lambda: self.run_msa(async_run=True))
         self.btn_exp_clustal = QPushButton()
         self.btn_exp_clustal.setEnabled(False)
         self.btn_exp_clustal.clicked.connect(self.export_clustal)
@@ -1045,6 +1290,23 @@ class MSAWindow(BaseAppWindow):
         self.txt_browser = QTextBrowser()
         lay.addWidget(self.txt_browser, 2)
 
+        # Status bar progress & cancel controls
+        sb = self.statusBar()
+        self.lbl_async_status = QLabel("")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedWidth(160)
+        self.progress_bar.setFixedHeight(14)
+        self.progress_bar.setVisible(False)
+        self.btn_cancel_task = QPushButton()
+        self.btn_cancel_task.setFixedHeight(22)
+        self.btn_cancel_task.setStyleSheet("padding: 2px 10px; font-size: 11px;")
+        self.btn_cancel_task.clicked.connect(self.cancel_msa)
+        self.btn_cancel_task.setVisible(False)
+        sb.addPermanentWidget(self.lbl_async_status)
+        sb.addPermanentWidget(self.progress_bar)
+        sb.addPermanentWidget(self.btn_cancel_task)
+
     def update_language(self):
         self.update_base_language()
         self.setWindowTitle(self.t('msa_title'))
@@ -1052,20 +1314,20 @@ class MSAWindow(BaseAppWindow):
         self.btn_run.setText(self.t('btn_run_msa'))
         self.btn_exp_clustal.setText(self.t('btn_exp_clustal'))
         self.btn_exp_fasta.setText(self.t('btn_exp_fasta'))
+        if hasattr(self, 'btn_cancel_task'):
+            self.btn_cancel_task.setText(self.t('btn_cancel_task'))
 
-    def run_msa(self):
-        text = self.txt_fasta.toPlainText().strip()
-        records, warnings = parse_fasta(text)
-        if len(records) < 2:
-            QMessageBox.warning(self, self.t('dlg_error'), self.t('err_msa_format'))
-            return
+    def cancel_msa(self):
+        if self._msa_token is not None:
+            self._msa_token.cancel()
+            self._msa_token = None
+        self._msa_gen += 1
+        self.btn_run.setEnabled(True)
+        self.progress_bar.setVisible(False)
+        self.btn_cancel_task.setVisible(False)
+        self.lbl_async_status.setText("")
 
-        try:
-            aligned = MSAAligner.align(records)
-        except Exception as e:
-            QMessageBox.critical(self, self.t('dlg_error'), str(e))
-            return
-
+    def _apply_msa_result(self, aligned: dict, warnings: list[str]):
         self.last_aligned = aligned
         self.btn_exp_clustal.setEnabled(True)
         self.btn_exp_fasta.setEnabled(True)
@@ -1088,6 +1350,62 @@ class MSAWindow(BaseAppWindow):
             html += f"<p style='color: #f5a623; font-size: 12px;'>⚠️ {warn_str}</p>"
         html += f"<pre style='font-size: 14px; font-weight: bold; background-color: #09111f; padding: 12px; color: #8de5b8;'>{clustal_txt}</pre>"
         self.txt_browser.setHtml(html)
+
+    def run_msa(self, async_run: bool = False):
+        text = self.txt_fasta.toPlainText().strip()
+        records, warnings = parse_fasta(text)
+        if len(records) < 2:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('err_msa_format'))
+            return
+
+        if self._msa_token is not None:
+            self._msa_token.cancel()
+        self._msa_gen += 1
+        job_gen = self._msa_gen
+        token = CancelToken(job_gen)
+        self._msa_token = token
+
+        if not async_run:
+            try:
+                aligned = MSAAligner.align(records)
+            except Exception as e:
+                QMessageBox.critical(self, self.t('dlg_error'), str(e))
+                return
+            self._apply_msa_result(aligned, warnings)
+            return
+
+        self.btn_run.setEnabled(False)
+        self.lbl_async_status.setText(self.t('status_computing_msa'))
+        self.progress_bar.setVisible(True)
+        self.btn_cancel_task.setVisible(True)
+
+        worker = ComputeWorker(MSAAligner.align, records, generation=job_gen, cancel_token=token)
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, aligned):
+            if g != self._msa_gen or token.is_cancelled():
+                return
+            self._apply_msa_result(aligned, warnings)
+
+        def _on_err(g, err_msg):
+            if g != self._msa_gen or token.is_cancelled():
+                return
+            QMessageBox.critical(self, self.t('dlg_error'), err_msg)
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            if g != self._msa_gen:
+                return
+            self.btn_run.setEnabled(True)
+            self.progress_bar.setVisible(False)
+            self.btn_cancel_task.setVisible(False)
+            self.lbl_async_status.setText("")
+
+        sig.result_ready.connect(_on_ok)
+        sig.error.connect(_on_err)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def export_clustal(self):
         if not self.last_aligned:
@@ -2530,6 +2848,10 @@ class MorphDialog(QDialog):
         self.morph_result: MorphResult | None = None
         self._fetch_worker_A = None
         self._fetch_worker_B = None
+        self.thread_pool = QThreadPool(self)
+        self._morph_gen = 0
+        self._morph_token: CancelToken | None = None
+        self._inflight_signals: set[QObject] = set()
 
         self.setWindowTitle(self.t('morph_dialog_title'))
         self.setMinimumWidth(640)
@@ -2540,7 +2862,22 @@ class MorphDialog(QDialog):
         text = TRANSLATIONS.get(self.lang, TRANSLATIONS['tr']).get(key, key)
         return text.format(**kwargs) if kwargs else text
 
+    def cancel_morph(self):
+        if self._morph_token is not None:
+            self._morph_token.cancel()
+            self._morph_token = None
+        self._morph_gen += 1
+        if hasattr(self, 'btn_generate'):
+            self.btn_generate.setEnabled(True)
+        if hasattr(self, 'progress_bar'):
+            self.progress_bar.setVisible(False)
+        if hasattr(self, 'btn_cancel_morph'):
+            self.btn_cancel_morph.setVisible(False)
+
     def closeEvent(self, event):
+        self.cancel_morph()
+        self.thread_pool.clear()
+        self.thread_pool.waitForDone(5000)
         for w_attr in ('_fetch_worker_A', '_fetch_worker_B'):
             w = getattr(self, w_attr, None)
             if w is not None and w.isRunning():
@@ -2665,11 +3002,25 @@ class MorphDialog(QDialog):
         self.lbl_summary.setWordWrap(True)
         lay.addWidget(self.lbl_summary)
 
+        row_prog = QHBoxLayout()
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedHeight(14)
+        self.progress_bar.setVisible(False)
+        self.btn_cancel_morph = QPushButton(self.t('btn_cancel_task'))
+        self.btn_cancel_morph.setFixedHeight(24)
+        self.btn_cancel_morph.setStyleSheet("padding: 2px 10px; font-size: 11px;")
+        self.btn_cancel_morph.clicked.connect(self.cancel_morph)
+        self.btn_cancel_morph.setVisible(False)
+        row_prog.addWidget(self.progress_bar, 1)
+        row_prog.addWidget(self.btn_cancel_morph, 0)
+        lay.addLayout(row_prog)
+
         # Action Buttons
         row_act = QHBoxLayout()
         self.btn_generate = QPushButton(self.t('morph_btn_generate'))
         self.btn_generate.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 6px 12px;")
-        self.btn_generate.clicked.connect(self.generate_morph)
+        self.btn_generate.clicked.connect(lambda: self.generate_morph(async_run=True))
 
         self.btn_preview = QPushButton(self.t('morph_btn_preview'))
         self.btn_preview.setEnabled(False)
@@ -2774,7 +3125,16 @@ class MorphDialog(QDialog):
         worker.error.connect(on_err)
         worker.start()
 
-    def generate_morph(self):
+    def _apply_morph_result(self, res: MorphResult):
+        self.morph_result = res
+        self.btn_preview.setEnabled(True)
+        self.btn_export.setEnabled(True)
+        relax_str = " (Relaxed)" if res.relaxation_applied else ""
+        self.lbl_summary.setText(
+            f"✅ {self.t('morph_summary_ready', frames=res.n_frames, atoms=res.n_atoms, rmsd=f'{res.rmsd_endpoints:.3f}')}{relax_str}"
+        )
+
+    def generate_morph(self, async_run: bool = False):
         if not self.atoms_A or not self.atoms_B:
             QMessageBox.warning(self, self.t('dlg_error'), self.t('morph_err_missing_structures'))
             return
@@ -2786,33 +3146,83 @@ class MorphDialog(QDialog):
         pre_align = self.chk_pre_align.isChecked()
         relax = self.chk_relax.isChecked()
 
-        try:
-            self.btn_generate.setEnabled(False)
-            self.lbl_summary.setText(self.t('morph_status_computing'))
-            QApplication.processEvents()
+        if self._morph_token is not None:
+            self._morph_token.cancel()
+        self._morph_gen += 1
+        job_gen = self._morph_gen
+        token = CancelToken(job_gen)
+        self._morph_token = token
 
-            res = interpolate_conformations(
-                self.atoms_A,
-                self.atoms_B,
-                n_frames=n_frames,
-                method=method,
-                loop_mode=loop_mode,
-                pre_align=pre_align,
-                atom_filter=atom_filter,
-                relax=relax
-            )
-            self.morph_result = res
-            self.btn_preview.setEnabled(True)
-            self.btn_export.setEnabled(True)
-            relax_str = " (Relaxed)" if res.relaxation_applied else ""
-            self.lbl_summary.setText(
-                f"✅ {self.t('morph_summary_ready', frames=res.n_frames, atoms=res.n_atoms, rmsd=f'{res.rmsd_endpoints:.3f}')}{relax_str}"
-            )
-        except Exception as e:
-            QMessageBox.critical(self, self.t('dlg_error'), f"{self.t('morph_err_failed')}\n{str(e)}")
+        if not async_run:
+            try:
+                self.btn_generate.setEnabled(False)
+                self.lbl_summary.setText(self.t('morph_status_computing'))
+                res = interpolate_conformations(
+                    self.atoms_A,
+                    self.atoms_B,
+                    n_frames=n_frames,
+                    method=method,
+                    loop_mode=loop_mode,
+                    pre_align=pre_align,
+                    atom_filter=atom_filter,
+                    relax=relax
+                )
+                self._apply_morph_result(res)
+            except Exception as e:
+                QMessageBox.critical(self, self.t('dlg_error'), f"{self.t('morph_err_failed')}\n{str(e)}")
+                self.lbl_summary.setText(self.t('morph_summary_empty'))
+            finally:
+                self.btn_generate.setEnabled(True)
+            return
+
+        self.btn_generate.setEnabled(False)
+        self.btn_preview.setEnabled(False)
+        self.btn_export.setEnabled(False)
+        self.lbl_summary.setText(self.t('morph_status_computing'))
+        self.progress_bar.setVisible(True)
+        self.btn_cancel_morph.setVisible(True)
+
+        atoms_a_snap = [dict(a) for a in self.atoms_A]
+        atoms_b_snap = [dict(a) for a in self.atoms_B]
+        worker = ComputeWorker(
+            interpolate_conformations,
+            atoms_a_snap,
+            atoms_b_snap,
+            n_frames=n_frames,
+            method=method,
+            loop_mode=loop_mode,
+            pre_align=pre_align,
+            atom_filter=atom_filter,
+            relax=relax,
+            generation=job_gen,
+            cancel_token=token,
+        )
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, res):
+            if g != self._morph_gen or token.is_cancelled():
+                return
+            self._apply_morph_result(res)
+
+        def _on_err(g, err_msg):
+            if g != self._morph_gen or token.is_cancelled():
+                return
+            QMessageBox.critical(self, self.t('dlg_error'), f"{self.t('morph_err_failed')}\n{err_msg}")
             self.lbl_summary.setText(self.t('morph_summary_empty'))
-        finally:
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            if g != self._morph_gen:
+                return
             self.btn_generate.setEnabled(True)
+            self.progress_bar.setVisible(False)
+            self.btn_cancel_morph.setVisible(False)
+
+        sig.result_ready.connect(_on_ok)
+        sig.error.connect(_on_err)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def preview_animation(self):
         if not self.morph_result:
@@ -3109,23 +3519,98 @@ class ViewerWindow(BaseAppWindow):
         # Trajectory & NMR Ensemble Player state
         self.trajectory: Trajectory | None = None
         self.current_frame = 0
-        self._trajectory_vtk_cache: dict[int, Any] = {}
+        self._trajectory_vtk_cache = TrajectoryVTKCache()
         self.traj_timer = QTimer(self)
         self.traj_timer.timeout.connect(self._on_traj_timer_tick)
 
+        # Async compute infrastructure (QThreadPool + generation counters + structure caches)
+        self.thread_pool = QThreadPool(self)
+        self._scene_gen = 0
+        self._load_gen = 0
+        self._report_gen = 0
+        self._interactions_gen = 0
+        self._docking_gen = 0
+        self._active_tokens: dict[str, CancelToken] = {}
+        self._inflight_signals: set[QObject] = set()
+        self._highlight_atom_idx: int | None = None
+        self._interactions_cache: OrderedDict[str, dict] = OrderedDict()
+        self._sasa_cache: OrderedDict[str, dict] = OrderedDict()
+        self._cache_max_entries = 8
+
         self.rebuild_timer = QTimer(self)
         self.rebuild_timer.setSingleShot(True)
-        self.rebuild_timer.setInterval(35)
-        self.rebuild_timer.timeout.connect(self.rebuild_scene)
+        self.rebuild_timer.setInterval(120)
+        self.rebuild_timer.timeout.connect(self._on_debounced_rebuild)
 
         self.setup_ui()
         self.update_language()
 
+    def _next_generation(self, kind: str) -> tuple[int, CancelToken]:
+        prev = self._active_tokens.pop(kind, None)
+        if prev is not None:
+            prev.cancel()
+        attr = f'_{kind}_gen'
+        new_gen = getattr(self, attr, 0) + 1
+        setattr(self, attr, new_gen)
+        token = CancelToken(new_gen)
+        self._active_tokens[kind] = token
+        return new_gen, token
+
+    def _finish_task_token(self, kind: str, generation: int) -> None:
+        tok = self._active_tokens.get(kind)
+        if tok is not None and tok.generation == generation:
+            self._active_tokens.pop(kind, None)
+        if not self._active_tokens:
+            self._set_busy_ui("")
+
+    def _set_busy_ui(self, message: str = "") -> None:
+        busy = bool(message)
+        if hasattr(self, 'lbl_async_status'):
+            self.lbl_async_status.setText(message)
+        if hasattr(self, 'progress_bar'):
+            self.progress_bar.setVisible(busy)
+        if hasattr(self, 'btn_cancel_task'):
+            self.btn_cancel_task.setVisible(busy)
+
+    def cancel_active_tasks(self) -> None:
+        for kind, tok in list(self._active_tokens.items()):
+            tok.cancel()
+            attr = f'_{kind}_gen'
+            setattr(self, attr, getattr(self, attr, 0) + 1)
+        self._active_tokens.clear()
+        self._set_busy_ui("")
+
+    def _on_debounced_rebuild(self):
+        self.rebuild_scene(async_build=True)
+
+    def get_cached_interactions(self, atoms=None) -> dict:
+        target = self.atoms if atoms is None else atoms
+        key = _structure_cache_key(target)
+        if key in self._interactions_cache:
+            self._interactions_cache.move_to_end(key)
+            return self._interactions_cache[key]
+        res = detect_non_covalent_interactions(target)
+        self._interactions_cache[key] = res
+        while len(self._interactions_cache) > self._cache_max_entries:
+            self._interactions_cache.popitem(last=False)
+        return res
+
+    def get_cached_sasa(self, atoms=None) -> dict:
+        target = self.atoms if atoms is None else atoms
+        key = _structure_cache_key(target)
+        if key in self._sasa_cache:
+            self._sasa_cache.move_to_end(key)
+            return self._sasa_cache[key]
+        res = compute_sasa(target)
+        self._sasa_cache[key] = res
+        while len(self._sasa_cache) > self._cache_max_entries:
+            self._sasa_cache.popitem(last=False)
+        return res
+
     def closeEvent(self, event):
+        self.cancel_active_tasks()
         if hasattr(self, 'traj_timer') and self.traj_timer.isActive():
             self.traj_timer.stop()
-        if hasattr(self, '_trajectory_vtk_cache'):
-            self._trajectory_vtk_cache.clear()
         if hasattr(self, 'rot_timer'):
             self.rot_timer.stop()
         if hasattr(self, 'rebuild_timer'):
@@ -3133,6 +3618,15 @@ class ViewerWindow(BaseAppWindow):
         if self.fetch_worker is not None and self.fetch_worker.isRunning():
             self.fetch_worker.cancel()
             self.fetch_worker.wait(1000)
+        if hasattr(self, 'thread_pool') and self.thread_pool is not None:
+            self.thread_pool.clear()
+            self.thread_pool.waitForDone(5000)
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
+        if hasattr(self, '_interactions_cache'):
+            self._interactions_cache.clear()
+        if hasattr(self, '_sasa_cache'):
+            self._sasa_cache.clear()
         if hasattr(self, 'plotter'):
             try:
                 self.plotter.close()
@@ -3180,7 +3674,7 @@ class ViewerWindow(BaseAppWindow):
         self.lbl_overview_mesh = QLabel()
         lay_ov.addWidget(self.lbl_overview_mesh)
         self.btn_struct_report = QPushButton()
-        self.btn_struct_report.clicked.connect(self.show_structure_report)
+        self.btn_struct_report.clicked.connect(lambda: self.show_structure_report(async_report=True))
         lay_ov.addWidget(self.btn_struct_report)
         self.btn_interaction_2d = QPushButton()
         self.btn_interaction_2d.clicked.connect(self.show_interaction_diagram)
@@ -3194,10 +3688,10 @@ class ViewerWindow(BaseAppWindow):
         self.btn_pre_print = QPushButton()
         self.btn_pre_stick = QPushButton()
         self.btn_pre_vdw = QPushButton()
-        self.btn_pre_pub.clicked.connect(self.apply_preset_publication)
-        self.btn_pre_print.clicked.connect(self.apply_preset_print)
-        self.btn_pre_stick.clicked.connect(self.apply_preset_stick)
-        self.btn_pre_vdw.clicked.connect(self.apply_preset_vdw)
+        self.btn_pre_pub.clicked.connect(lambda: self.apply_preset_publication(async_build=True))
+        self.btn_pre_print.clicked.connect(lambda: self.apply_preset_print(async_build=True))
+        self.btn_pre_stick.clicked.connect(lambda: self.apply_preset_stick(async_build=True))
+        self.btn_pre_vdw.clicked.connect(lambda: self.apply_preset_vdw(async_build=True))
         row_p1.addWidget(self.btn_pre_pub)
         row_p1.addWidget(self.btn_pre_print)
         row_p2.addWidget(self.btn_pre_stick)
@@ -3528,8 +4022,26 @@ class ViewerWindow(BaseAppWindow):
         splitter.addWidget(right_panel)
         splitter.setSizes([450, 930])
 
+        # Status bar progress bar & cancel button for async background jobs
+        sb = self.statusBar()
+        self.lbl_async_status = QLabel("")
+        self.lbl_async_status.setStyleSheet("color: #94a3b8; font-size: 11px; padding-right: 6px;")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFixedWidth(160)
+        self.progress_bar.setFixedHeight(14)
+        self.progress_bar.setVisible(False)
+        self.btn_cancel_task = QPushButton()
+        self.btn_cancel_task.setFixedHeight(22)
+        self.btn_cancel_task.setStyleSheet("padding: 2px 10px; font-size: 11px;")
+        self.btn_cancel_task.clicked.connect(self.cancel_active_tasks)
+        self.btn_cancel_task.setVisible(False)
+        sb.addPermanentWidget(self.lbl_async_status)
+        sb.addPermanentWidget(self.progress_bar)
+        sb.addPermanentWidget(self.btn_cancel_task)
+
     def _is_text_input_focused(self) -> bool:
-        fw = QApplication.focusWidget()
+        fw = QApplication.focusWidget() or self.focusWidget()
         if fw is None:
             return False
         if isinstance(fw, (QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox)):
@@ -3617,7 +4129,7 @@ class ViewerWindow(BaseAppWindow):
 
     def _on_control_rebuild(self, *_):
         if not self._in_preset:
-            self.rebuild_scene()
+            self.rebuild_timer.start()
 
     def refresh_overview(self):
         self.grp_overview.setTitle(self.t('grp_overview'))
@@ -3694,6 +4206,8 @@ class ViewerWindow(BaseAppWindow):
         if hasattr(self, 'act_morph'):
             self.act_morph.setText(self.t('btn_tool_morph'))
         self.setWindowTitle(self.t('ov_title'))
+        if hasattr(self, 'btn_cancel_task'):
+            self.btn_cancel_task.setText(self.t('btn_cancel_task'))
         self.refresh_overview()
         self.btn_struct_report.setText(self.t('btn_struct_report'))
         self.btn_interaction_2d.setText(self.t('btn_interaction_2d'))
@@ -3912,14 +4426,24 @@ class ViewerWindow(BaseAppWindow):
         if self.selected_indices:
             self.zoom_to_selection()
 
-    def build_structure_report_html(self) -> str:
-        info = analyze_structure(self.atoms, self.bonds)
+    @staticmethod
+    def _format_structure_report_html(
+        atoms: list[dict],
+        bonds: list,
+        parse_report=None,
+        load_info: dict | None = None,
+        sasa_info: dict | None = None,
+        interactions: dict | None = None,
+    ) -> str:
+        inter_val = interactions if interactions is not None else detect_non_covalent_interactions(atoms)
+        sasa_val = sasa_info if sasa_info is not None else compute_sasa(atoms)
+        info = analyze_structure(atoms, bonds, interactions=inter_val, sasa=sasa_val)
         cats = info['counts_by_category']
         ss_cnt = info['ss_counts']
         ss_pct = info['ss_fractions']
         rama = info['ramachandran_summary']
         bx, by, bz = info['bbox_dims']
-        label = _html.escape(self.last_load_info['label'] if self.last_load_info else "Structure")
+        label = _html.escape(load_info['label'] if load_info else "Structure")
 
         parts = [
             f"<h2 style='color:#8de5b8; margin-bottom:4px;'>🧬 {label}</h2>",
@@ -3930,8 +4454,8 @@ class ViewerWindow(BaseAppWindow):
             "<hr style='border:1px solid #253246;'/>",
         ]
 
-        if self.last_parse_report is not None:
-            rep = self.last_parse_report
+        if parse_report is not None:
+            rep = parse_report
             res_val = f"{rep.resolution:.2f} Å" if rep.resolution is not None else "N/A"
             parts.append("<h3 style='color:#f8fafc;'>🔬 Experimental &amp; Identification Metadata</h3>")
             parts.append(
@@ -3964,26 +4488,26 @@ class ViewerWindow(BaseAppWindow):
         else:
             parts.append("<p><b>Ramachandran (φ, ψ):</b> Cα-only or non-protein model (full N-CA-C backbone required).</p>")
 
-        sasa_info = info.get('sasa') or compute_sasa(self.atoms)
-        cls_cnt = sasa_info.get('counts_by_class', {})
+        sasa_res = info.get('sasa') or sasa_val
+        cls_cnt = sasa_res.get('counts_by_class', {})
         parts.append("<h3 style='color:#f8fafc;'>💧 Solvent-Accessible Surface Area (SASA &amp; RSA)</h3>")
         parts.append(
-            f"<p><b>Total Molecular SASA:</b> <span style='color:#38bdf8;'>{sasa_info['total_sasa']:.2f} Å²</span> &nbsp;|&nbsp; "
-            f"<b>Polar SASA (N, O):</b> <span style='color:#22d3ee;'>{sasa_info['polar_sasa']:.2f} Å² ({sasa_info['polar_pct']:.1f}%)</span> &nbsp;|&nbsp; "
-            f"<b>Apolar SASA (C, S):</b> <span style='color:#fb923c;'>{sasa_info['apolar_sasa']:.2f} Å² ({sasa_info['apolar_pct']:.1f}%)</span><br/>"
+            f"<p><b>Total Molecular SASA:</b> <span style='color:#38bdf8;'>{sasa_res['total_sasa']:.2f} Å²</span> &nbsp;|&nbsp; "
+            f"<b>Polar SASA (N, O):</b> <span style='color:#22d3ee;'>{sasa_res['polar_sasa']:.2f} Å² ({sasa_res['polar_pct']:.1f}%)</span> &nbsp;|&nbsp; "
+            f"<b>Apolar SASA (C, S):</b> <span style='color:#fb923c;'>{sasa_res['apolar_sasa']:.2f} Å² ({sasa_res['apolar_pct']:.1f}%)</span><br/>"
             f"<b>Residue Classification:</b> "
             f"<span style='color:#fb923c;'>Buried (&lt;20% RSA): {cls_cnt.get('buried', 0)}</span> &nbsp;|&nbsp; "
             f"<span style='color:#facc15;'>Partially Exposed (20–50% RSA): {cls_cnt.get('partially_exposed', 0)}</span> &nbsp;|&nbsp; "
             f"<span style='color:#22d3ee;'>Highly Exposed (≥50% RSA): {cls_cnt.get('highly_exposed', 0)}</span></p>"
         )
-        most_exp = sasa_info.get('most_exposed', [])
+        most_exp = sasa_res.get('most_exposed', [])
         if most_exp:
             exp_tags = [
                 _html.escape(f"{r['chain']}:{r['res_name']}{r['resi']}{r['icode']} ({r['sasa']:.1f} Å², RSA {r['rsa']:.1f}%)")
                 for r in most_exp[:10]
             ]
             parts.append(f"<p><b>Top 10 Most Solvent-Exposed Residues:</b> {', '.join(exp_tags)}</p>")
-        most_bur = sasa_info.get('most_buried', [])
+        most_bur = sasa_res.get('most_buried', [])
         if most_bur:
             bur_tags = [
                 _html.escape(f"{r['chain']}:{r['res_name']}{r['resi']}{r['icode']} ({r['sasa']:.1f} Å², RSA {r['rsa']:.1f}%)")
@@ -3991,7 +4515,7 @@ class ViewerWindow(BaseAppWindow):
             ]
             parts.append(f"<p><b>Top 10 Most Buried Core Residues:</b> {', '.join(bur_tags)}</p>")
 
-        inter = info.get('interactions') or detect_non_covalent_interactions(self.atoms)
+        inter = info.get('interactions') or inter_val
         disulf = inter.get('disulfide_bridges', [])
         salts = inter.get('salt_bridges', [])
         hbonds = inter.get('hydrogen_bonds', [])
@@ -4045,16 +4569,29 @@ class ViewerWindow(BaseAppWindow):
             )
         return "\n".join(parts)
 
-    def show_structure_report(self):
+    def build_structure_report_html(self) -> str:
+        sasa_info = self.get_cached_sasa(self.atoms)
+        inter_info = self.get_cached_interactions(self.atoms)
+        return self._format_structure_report_html(
+            self.atoms,
+            self.bonds,
+            parse_report=self.last_parse_report,
+            load_info=self.last_load_info,
+            sasa_info=sasa_info,
+            interactions=inter_info,
+        )
+
+    def show_structure_report(self, async_report: bool = False):
         if not self.atoms:
             QMessageBox.warning(self, self.t('dlg_error'), self.t('status_empty'))
             return
+        job_gen, token = self._next_generation('report')
+
         dlg = QDialog(self)
         dlg.setWindowTitle(self.t('struct_report_title'))
         dlg.resize(740, 620)
         lay = QVBoxLayout(dlg)
         browser = QTextBrowser(dlg)
-        browser.setHtml(self.build_structure_report_html())
         lay.addWidget(browser, 1)
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -4063,7 +4600,75 @@ class ViewerWindow(BaseAppWindow):
         btn_row.addWidget(btn_2d)
         lay.addLayout(btn_row)
         self._last_report_dialog = dlg
+
+        if not async_report:
+            browser.setHtml(self.build_structure_report_html())
+            self._finish_task_token('report', job_gen)
+            dlg.show()
+            return
+
+        browser.setHtml(f"<p style='color:#94a3b8; padding:16px;'>⏳ {_html.escape(self.t('status_computing_report'))}</p>")
         dlg.show()
+        self._set_busy_ui(self.t('status_computing_report'))
+
+        atoms_snap = [dict(a) for a in self.atoms]
+        bonds_snap = list(self.bonds)
+        parse_rep_snap = self.last_parse_report
+        load_info_snap = dict(self.last_load_info) if self.last_load_info else None
+        cache_key = _structure_cache_key(atoms_snap)
+        cached_sasa = self._sasa_cache.get(cache_key)
+        cached_inter = self._interactions_cache.get(cache_key)
+
+        def _compute_report():
+            sasa_val = cached_sasa if cached_sasa is not None else compute_sasa(atoms_snap)
+            token.check()
+            inter_val = cached_inter if cached_inter is not None else detect_non_covalent_interactions(atoms_snap)
+            token.check()
+            html_out = ViewerWindow._format_structure_report_html(
+                atoms_snap,
+                bonds_snap,
+                parse_report=parse_rep_snap,
+                load_info=load_info_snap,
+                sasa_info=sasa_val,
+                interactions=inter_val,
+            )
+            return html_out, sasa_val, inter_val
+
+        worker = ComputeWorker(_compute_report, generation=job_gen, cancel_token=token)
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, payload):
+            if g != self._report_gen or token.is_cancelled():
+                return
+            html_out, sasa_val, inter_val = payload
+            self._sasa_cache[cache_key] = sasa_val
+            self._interactions_cache[cache_key] = inter_val
+            while len(self._sasa_cache) > self._cache_max_entries:
+                self._sasa_cache.popitem(last=False)
+            while len(self._interactions_cache) > self._cache_max_entries:
+                self._interactions_cache.popitem(last=False)
+            try:
+                browser.setHtml(html_out)
+            except RuntimeError:
+                pass
+
+        def _on_err(g, err_msg):
+            if g != self._report_gen or token.is_cancelled():
+                return
+            try:
+                browser.setHtml(f"<p style='color:#f87171;'>{_html.escape(err_msg)}</p>")
+            except RuntimeError:
+                pass
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            self._finish_task_token('report', g)
+
+        sig.result_ready.connect(_on_ok)
+        sig.error.connect(_on_err)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def show_interaction_diagram(self):
         if not self.atoms and not self.docking_poses:
@@ -4096,13 +4701,31 @@ class ViewerWindow(BaseAppWindow):
         """Load a multi-model morph trajectory into the 3D viewer and start playback."""
         if not morph_res or not morph_res.frames_atoms:
             return
-        self.atoms = morph_res.frames_atoms[0]
+        self.pause_trajectory()
+        self.cancel_active_tasks()
+
+        self.raw_structure_text = ""
+        self.last_parse_report = None
+        self.atoms = [dict(a) for a in morph_res.frames_atoms[0]]
         self.bonds = PDBParser.find_bonds(self.atoms)
         self.n_models = morph_res.n_frames
         self.trajectory = morph_res.trajectory
         self.current_frame = 0
         if hasattr(self, '_trajectory_vtk_cache'):
             self._trajectory_vtk_cache.clear()
+
+        self.ruler_selected_atoms = []
+        self.clear_ruler()
+        max_idx = max(0, len(self.atoms) - 1)
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3, self.spin_ruler_a4):
+            sp.setRange(0, max_idx)
+
+        self.selected_indices = set()
+        self.clear_selection()
+        self.update_sel_values()
+        if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
+            self.seq_inspector.load_atoms(self.atoms)
+
         self.update_trajectory_ui_state()
 
         self.spin_model.blockSignals(True)
@@ -4137,26 +4760,56 @@ class ViewerWindow(BaseAppWindow):
             label = dlg.txt_name.text().strip() or "LIG"
             self.add_smiles_ligand(dlg.generated_atoms, label=label)
 
+    @staticmethod
+    def _allocate_unique_chain_id(existing_chains: set[str]) -> str:
+        """Pick an unused chain ID without colliding even when all 26 A-Z letters are taken."""
+        candidates = (
+            ['L']
+            + list("ZYXWVUTSRQPONMKJHGFEDCBA")
+            + list("abcdefghijklmnopqrstuvwxyz")
+            + list("0123456789")
+        )
+        for ch in candidates:
+            if ch not in existing_chains:
+                return ch
+        idx = 1
+        while f"L{idx}" in existing_chains:
+            idx += 1
+        return f"L{idx}"
+
     def add_smiles_ligand(self, ligand_atoms: list[dict], label: str = "LIG"):
         if not ligand_atoms:
             return
 
         is_first_load = (len(self.atoms) == 0)
 
-        existing_chains = {a.get('chain', '') for a in self.atoms}
-        chain = 'L'
-        if chain in existing_chains:
-            for ch in "ZYXWVUTSRQPONMKJHGFEDCBA":
-                if ch not in existing_chains:
-                    chain = ch
-                    break
+        # Invalidate any active multi-frame trajectory (atom count changes)
+        self.pause_trajectory()
+        self.trajectory = None
+        self.current_frame = 0
+        self.n_models = 1
+        if hasattr(self, '_trajectory_vtk_cache'):
+            self._trajectory_vtk_cache.clear()
+        if hasattr(self, 'spin_model'):
+            self.spin_model.blockSignals(True)
+            self.spin_model.setRange(1, 1)
+            self.spin_model.setValue(1)
+            self.spin_model.setEnabled(False)
+            self.spin_model.blockSignals(False)
+        self.update_trajectory_ui_state()
+
+        existing_chains = {str(a.get('chain', '')) for a in self.atoms}
+        chain = self._allocate_unique_chain_id(existing_chains)
 
         start_serial = max([a.get('serial', 0) for a in self.atoms], default=0) + 1
+        prepared_atoms = []
         for idx, atom in enumerate(ligand_atoms):
-            atom['chain'] = chain
-            atom['serial'] = start_serial + idx
+            ac = dict(atom)
+            ac['chain'] = chain
+            ac['serial'] = start_serial + idx
+            prepared_atoms.append(ac)
 
-        self.atoms.extend(ligand_atoms)
+        self.atoms.extend(prepared_atoms)
         self.bonds = PDBParser.find_bonds(self.atoms)
 
         self.clear_ruler()
@@ -4190,7 +4843,7 @@ class ViewerWindow(BaseAppWindow):
         QMessageBox.information(
             self,
             self.t('smiles_success_title'),
-            self.t('smiles_success_msg', name=label, count=len(ligand_atoms))
+            self.t('smiles_success_msg', name=label, count=len(prepared_atoms))
         )
 
     def clear_selection(self):
@@ -4234,11 +4887,13 @@ class ViewerWindow(BaseAppWindow):
             except Exception:
                 pass
             self.highlight_actor = None
+        self._highlight_atom_idx = None
 
     def show_residue_hover_highlight(self, atom_idx: int):
         """Show or update a lightweight single VTK actor around the residue's CA atom without rebuilding the scene."""
         if not self.atoms or not (0 <= atom_idx < len(self.atoms)):
             return
+        self._highlight_atom_idx = atom_idx
         a = self.atoms[atom_idx]
         rel = np.array([a['x'], a['y'], a['z']], dtype=float) - self.current_centroid
         if self.highlight_actor is None:
@@ -4397,7 +5052,7 @@ class ViewerWindow(BaseAppWindow):
         self.refresh_overview()
         self.rebuild_timer.start()
 
-    def _apply_preset_safely(self, rep, col, smooth=None, poly=True, org=True, inorg=True, solv=False):
+    def _apply_preset_safely(self, rep, col, smooth=None, poly=True, org=True, inorg=True, solv=False, async_build: bool = False):
         self._in_preset = True
         try:
             self.combo_rep.setCurrentIndex(rep)
@@ -4411,19 +5066,19 @@ class ViewerWindow(BaseAppWindow):
         finally:
             self._in_preset = False
         self.refresh_overview()
-        self.rebuild_scene()
+        self.rebuild_scene(async_build=async_build)
 
-    def apply_preset_publication(self):
-        self._apply_preset_safely(rep=0, col=1, poly=True, org=True, inorg=True, solv=False)
+    def apply_preset_publication(self, async_build: bool = False):
+        self._apply_preset_safely(rep=0, col=1, poly=True, org=True, inorg=True, solv=False, async_build=async_build)
 
-    def apply_preset_print(self):
-        self._apply_preset_safely(rep=3, col=0, smooth=40, poly=True, org=True, inorg=False, solv=False)
+    def apply_preset_print(self, async_build: bool = False):
+        self._apply_preset_safely(rep=3, col=0, smooth=40, poly=True, org=True, inorg=False, solv=False, async_build=async_build)
 
-    def apply_preset_stick(self):
-        self._apply_preset_safely(rep=1, col=0, poly=True, org=True, inorg=True, solv=False)
+    def apply_preset_stick(self, async_build: bool = False):
+        self._apply_preset_safely(rep=1, col=0, poly=True, org=True, inorg=True, solv=False, async_build=async_build)
 
-    def apply_preset_vdw(self):
-        self._apply_preset_safely(rep=2, col=0, poly=True, org=True, inorg=True, solv=False)
+    def apply_preset_vdw(self, async_build: bool = False):
+        self._apply_preset_safely(rep=2, col=0, poly=True, org=True, inorg=True, solv=False, async_build=async_build)
 
     def fetch_pdb(self):
         code = self.txt_pdb.text().strip().upper()
@@ -4446,7 +5101,7 @@ class ViewerWindow(BaseAppWindow):
             self.combo_color.blockSignals(True)
             self.combo_color.setCurrentIndex(5)  # pLDDT (AlphaFold Confidence)
             self.combo_color.blockSignals(False)
-        self.load_pdb_text(res.text, res.label, filename_hint=res.filename)
+        self.load_pdb_text(res.text, res.label, filename_hint=res.filename, async_load=True)
 
     def open_file_dialog(self):
         p, _ = QFileDialog.getOpenFileName(
@@ -4465,18 +5120,40 @@ class ViewerWindow(BaseAppWindow):
                 except OSError as e:
                     QMessageBox.critical(self, self.t('dlg_error'), str(e))
                     return
-                self.load_pdb_text(text, os.path.basename(p), filename_hint=os.path.basename(p))
+                self.load_pdb_text(text, os.path.basename(p), filename_hint=os.path.basename(p), async_load=True)
 
-    def load_pdb_text(self, text, label, filename_hint=""):
-        if (filename_hint or label).lower().endswith('.pdbqt'):
-            return self.load_pdbqt_text(text, label=label)
+    @staticmethod
+    def _parse_structure_payload(text: str, label: str, filename_hint: str = "", cancel_token: CancelToken | None = None):
+        if cancel_token is not None:
+            cancel_token.check()
         atoms, report = parse_structure_text(text, filename_hint=filename_hint or label)
         if not atoms:
+            return None
+        if cancel_token is not None:
+            cancel_token.check()
+        bonds = PDBParser.find_bonds(atoms)
+        n_models = getattr(report, 'n_models', 1)
+        traj = None
+        if n_models > 1:
+            if cancel_token is not None:
+                cancel_token.check()
+            try:
+                traj = Trajectory.from_structure_text(
+                    text, filename_hint=filename_hint or label, base_atoms=atoms, label=label
+                )
+            except Exception:
+                traj = None
+        return (atoms, report, bonds, n_models, traj)
+
+    def _apply_loaded_structure_payload(self, payload, text: str, label: str, async_build: bool = False):
+        if payload is None:
             return QMessageBox.warning(self, self.t('dlg_error'), self.t('dlg_err_no_atoms'))
+        atoms, report, bonds, n_models, traj = payload
+        self.pause_trajectory()
         self.raw_structure_text = text
         self.atoms = atoms
         self.last_parse_report = report
-        self.bonds = PDBParser.find_bonds(self.atoms)
+        self.bonds = bonds
 
         self.clear_ruler()
         max_idx = max(0, len(self.atoms) - 1)
@@ -4488,23 +5165,14 @@ class ViewerWindow(BaseAppWindow):
         if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
             self.seq_inspector.load_atoms(self.atoms)
 
-        self.n_models = getattr(report, 'n_models', 1)
+        self.n_models = n_models
         self.spin_model.blockSignals(True)
         self.spin_model.setRange(1, max(1, self.n_models))
         self.spin_model.setValue(1)
         self.spin_model.setEnabled(self.n_models > 1)
         self.spin_model.blockSignals(False)
 
-        if self.n_models > 1:
-            try:
-                self.trajectory = Trajectory.from_structure_text(
-                    text, filename_hint=filename_hint or label, base_atoms=self.atoms, label=label
-                )
-            except Exception:
-                self.trajectory = None
-        else:
-            self.trajectory = None
-
+        self.trajectory = traj
         self.current_frame = 0
         if hasattr(self, '_trajectory_vtk_cache'):
             self._trajectory_vtk_cache.clear()
@@ -4520,8 +5188,51 @@ class ViewerWindow(BaseAppWindow):
         self.lbl_status.setText(self.t('status_loaded', **self.last_load_info))
         self.refresh_overview()
         self.configure_3d_shading(reset_camera=True)
-        self.rebuild_scene()
-        self.plotter.reset_camera()
+        self.rebuild_scene(async_build=async_build)
+        if not async_build:
+            self.plotter.reset_camera()
+
+    def load_pdb_text(self, text, label, filename_hint="", async_load: bool = False):
+        if (filename_hint or label).lower().endswith('.pdbqt'):
+            return self.load_pdbqt_text(text, label=label)
+
+        job_gen, token = self._next_generation('load')
+        if not async_load:
+            payload = self._parse_structure_payload(text, label, filename_hint=filename_hint)
+            self._finish_task_token('load', job_gen)
+            return self._apply_loaded_structure_payload(payload, text, label, async_build=False)
+
+        self._set_busy_ui(self.t('status_loading_structure'))
+        worker = ComputeWorker(
+            self._parse_structure_payload,
+            text,
+            label,
+            filename_hint=filename_hint,
+            generation=job_gen,
+            cancel_token=token,
+            pass_token=True,
+        )
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, payload):
+            if g != self._load_gen or token.is_cancelled():
+                return
+            self._apply_loaded_structure_payload(payload, text, label, async_build=True)
+
+        def _on_err(g, err_msg):
+            if g != self._load_gen or token.is_cancelled():
+                return
+            QMessageBox.critical(self, self.t('dlg_error'), err_msg)
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            self._finish_task_token('load', g)
+
+        sig.result_ready.connect(_on_ok)
+        sig.error.connect(_on_err)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def on_model_changed(self, model_num):
         if not self.raw_structure_text or self.n_models <= 1:
@@ -4587,50 +5298,21 @@ class ViewerWindow(BaseAppWindow):
         except Exception:
             pass
 
-    def rebuild_scene(self):
-        if self.rebuild_timer.isActive():
-            self.rebuild_timer.stop()
-        if not self.atoms:
-            if self.docking_poses:
-                self.render_docking_poses(render=True)
-            return
-
+    def _apply_mesh_result(
+        self,
+        res,
+        active_indices: list[int],
+        r_mode: int,
+        c_mode: int,
+        s_mode: int,
+        sat: float,
+        reset_camera: bool = False,
+    ):
         self._clear_scene_actors()
 
         if len(self.plotter.renderer.lights) == 0:
             self.configure_3d_shading(reset_camera=False)
 
-        cats = set()
-        if self.chk_polymer.isChecked():
-            cats.add('polymer')
-        if self.chk_organic.isChecked():
-            cats.add('organic')
-        if self.chk_inorganic.isChecked():
-            cats.add('inorganic')
-        if self.chk_solvent.isChecked():
-            cats.add('solvent')
-        active_indices = [i for i, a in enumerate(self.atoms) if a.get('category') in cats]
-        if not active_indices:
-            self.current_mesh_result = None
-            self.current_mesh = None
-            self.refresh_overview()
-            return self.plotter.render()
-
-        r_mode = self.combo_rep.currentIndex()
-        c_mode = self.combo_color.currentIndex()
-        s_mode = self.combo_shader.currentIndex() if hasattr(self, 'combo_shader') else 0
-        thk = self.slider_thick.value() / 100.0
-        sat = self.slider_sat.value() / 100.0
-        smt = self.slider_smooth.value()
-
-        params = MeshParams(
-            rep=r_mode,
-            color_mode=c_mode,
-            thickness=thk,
-            saturation=sat,
-            smooth_iters=smt
-        )
-        res = build_mesh(self.atoms, self.bonds, active_indices, params)
         self.current_mesh_result = res
         self.current_mesh = None
         if res is not None:
@@ -4698,7 +5380,10 @@ class ViewerWindow(BaseAppWindow):
 
             self.main_mesh_actor = self.plotter.add_mesh(res.poly, **mesh_kwargs)
             if hasattr(self, '_trajectory_vtk_cache') and hasattr(self, 'current_frame'):
-                self._trajectory_vtk_cache[self.current_frame] = numpy_to_vtk(res.poly.points, deep=True)
+                if r_mode == 3:
+                    self._trajectory_vtk_cache.put(self.current_frame, res.poly.copy(deep=True))
+                else:
+                    self._trajectory_vtk_cache.put(self.current_frame, numpy_to_vtk(res.poly.points, deep=True))
             if s_mode == 3:
                 sil_col = '#e2e8f0' if self.is_dark_bg else '#0f172a'
                 try:
@@ -4706,7 +5391,7 @@ class ViewerWindow(BaseAppWindow):
                 except Exception:
                     self.silhouette_actor = None
 
-        filt = [self.atoms[i] for i in active_indices]
+        filt = [self.atoms[i] for i in active_indices if i < len(self.atoms)]
         if c_mode == 0 and len(filt) > 0:
             tr_dict = {'H': 'Hidrojen', 'C': 'Karbon', 'N': 'Azot', 'O': 'Oksijen', 'S': 'Kükürt', 'P': 'Fosfor', 'F': 'Flor'}
             en_dict = {'H': 'Hydrogen', 'C': 'Carbon', 'N': 'Nitrogen', 'O': 'Oxygen', 'S': 'Sulfur', 'P': 'Phosphorus', 'F': 'Fluorine'}
@@ -4773,8 +5458,93 @@ class ViewerWindow(BaseAppWindow):
             self.render_ruler()
         if self.docking_poses:
             self.render_docking_poses(render=False)
+        if reset_camera:
+            self.plotter.reset_camera()
         self.plotter.render()
         self.refresh_overview()
+
+    def rebuild_scene(self, async_build: bool = False):
+        if self.rebuild_timer.isActive():
+            self.rebuild_timer.stop()
+        job_gen, token = self._next_generation('scene')
+        if not self.atoms:
+            self._finish_task_token('scene', job_gen)
+            if self.docking_poses:
+                self.render_docking_poses(render=True)
+            return
+
+        cats = set()
+        if self.chk_polymer.isChecked():
+            cats.add('polymer')
+        if self.chk_organic.isChecked():
+            cats.add('organic')
+        if self.chk_inorganic.isChecked():
+            cats.add('inorganic')
+        if self.chk_solvent.isChecked():
+            cats.add('solvent')
+        active_indices = [i for i, a in enumerate(self.atoms) if a.get('category') in cats]
+        if not active_indices:
+            self._clear_scene_actors()
+            self.current_mesh_result = None
+            self.current_mesh = None
+            self.refresh_overview()
+            self._finish_task_token('scene', job_gen)
+            return self.plotter.render()
+
+        r_mode = self.combo_rep.currentIndex()
+        c_mode = self.combo_color.currentIndex()
+        s_mode = self.combo_shader.currentIndex() if hasattr(self, 'combo_shader') else 0
+        thk = self.slider_thick.value() / 100.0
+        sat = self.slider_sat.value() / 100.0
+        smt = self.slider_smooth.value()
+
+        params = MeshParams(
+            rep=r_mode,
+            color_mode=c_mode,
+            thickness=thk,
+            saturation=sat,
+            smooth_iters=smt
+        )
+
+        if not async_build:
+            res = build_mesh(self.atoms, self.bonds, active_indices, params)
+            self._finish_task_token('scene', job_gen)
+            self._apply_mesh_result(res, active_indices, r_mode, c_mode, s_mode, sat)
+            return
+
+        self._set_busy_ui(self.t('status_computing_scene'))
+        atoms_snap = [dict(a) for a in self.atoms]
+        bonds_snap = list(self.bonds)
+        worker = ComputeWorker(
+            build_mesh,
+            atoms_snap,
+            bonds_snap,
+            active_indices,
+            params,
+            generation=job_gen,
+            cancel_token=token,
+        )
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, res):
+            if g != self._scene_gen or token.is_cancelled():
+                return
+            self._apply_mesh_result(res, active_indices, r_mode, c_mode, s_mode, sat)
+
+        def _on_err(g, err_msg):
+            if g != self._scene_gen or token.is_cancelled():
+                return
+            self.lbl_status.setText(err_msg)
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            self._finish_task_token('scene', g)
+
+        sig.result_ready.connect(_on_ok)
+        sig.error.connect(_on_err)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def _clear_interactions_actor(self):
         if self.interactions_actor is not None:
@@ -4798,13 +5568,12 @@ class ViewerWindow(BaseAppWindow):
             self._clear_interactions_actor()
             self.plotter.render()
 
-    def render_interactions(self):
+    def _apply_interactions_result(self, inter: dict):
         self._clear_interactions_actor()
         if not self.atoms or not self.chk_interactions.isChecked():
             self.plotter.render()
             return
 
-        inter = detect_non_covalent_interactions(self.atoms)
         thk = self.slider_thick.value() / 100.0
 
         # 1. Disulfide bridges (Yellow)
@@ -4869,6 +5638,55 @@ class ViewerWindow(BaseAppWindow):
                 self.interactions_actors.append(act)
 
         self.plotter.render()
+
+    def render_interactions(self, async_compute: bool = False):
+        job_gen, token = self._next_generation('interactions')
+        if not self.atoms or not self.chk_interactions.isChecked():
+            self._clear_interactions_actor()
+            self._finish_task_token('interactions', job_gen)
+            self.plotter.render()
+            return
+
+        cache_key = _structure_cache_key(self.atoms)
+        if cache_key in self._interactions_cache:
+            self._interactions_cache.move_to_end(cache_key)
+            inter = self._interactions_cache[cache_key]
+            self._finish_task_token('interactions', job_gen)
+            self._apply_interactions_result(inter)
+            return
+
+        if not async_compute:
+            inter = self.get_cached_interactions(self.atoms)
+            self._finish_task_token('interactions', job_gen)
+            self._apply_interactions_result(inter)
+            return
+
+        self._set_busy_ui(self.t('status_computing_interactions'))
+        atoms_snap = [dict(a) for a in self.atoms]
+        worker = ComputeWorker(
+            detect_non_covalent_interactions,
+            atoms_snap,
+            generation=job_gen,
+            cancel_token=token,
+        )
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, inter):
+            if g != self._interactions_gen or token.is_cancelled():
+                return
+            self._interactions_cache[cache_key] = inter
+            while len(self._interactions_cache) > self._cache_max_entries:
+                self._interactions_cache.popitem(last=False)
+            self._apply_interactions_result(inter)
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            self._finish_task_token('interactions', g)
+
+        sig.result_ready.connect(_on_ok)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def _clear_ruler_actors(self):
         if hasattr(self, 'ruler_actors') and self.ruler_actors:
@@ -5273,39 +6091,12 @@ class ViewerWindow(BaseAppWindow):
     def update_docking_scene(self, focus_row=None):
         self.render_docking_poses(focus_row=focus_row, render=True)
 
-    def render_docking_poses(self, focus_row=None, render: bool = True):
+    def _apply_docking_result(self, pose_polys: list, contact_info: dict | None, active_count: int, thk: float, render: bool):
         self._clear_docking_actors()
-        if not self.docking_poses:
-            if render:
-                self.plotter.render()
-            return
-
-        active_pairs = self.get_active_docking_poses()
-        if not active_pairs:
-            self.lbl_docking_contacts.setText("")
-            if render:
-                self.plotter.render()
-            return
-
         if len(self.plotter.renderer.lights) == 0:
             self.configure_3d_shading(reset_camera=False)
 
-        if not self.atoms and active_pairs[0][1].atoms:
-            pts = np.array([[a['x'], a['y'], a['z']] for a in active_pairs[0][1].atoms], dtype=float)
-            self.current_centroid = pts.mean(axis=0)
-
-        thk = self.slider_thick.value() / 100.0
-        if not self.docking_pose_colors or len(self.docking_pose_colors) != len(self.docking_poses):
-            self.docking_pose_colors = compute_pose_colors(self.docking_poses)
-
-        for r_idx, pose in active_pairs:
-            col_rgb = self.docking_pose_colors[r_idx]
-            poly = build_pose_stick_mesh(
-                pose,
-                centroid=self.current_centroid,
-                color_rgb=col_rgb,
-                thickness=thk
-            )
+        for poly in pose_polys:
             if poly is not None and poly.n_points > 0:
                 act = self.plotter.add_mesh(
                     poly,
@@ -5317,14 +6108,7 @@ class ViewerWindow(BaseAppWindow):
                 )
                 self.docking_pose_actors.append(act)
 
-        # Receptor binding pocket & intermolecular H-bond update
-        if self.atoms:
-            target_poses = [p for _, p in active_pairs]
-            if focus_row is not None and 0 <= focus_row < len(self.docking_poses):
-                if any(r == focus_row for r, _ in active_pairs):
-                    target_poses = [self.docking_poses[focus_row]]
-
-            contact_info = analyze_pose_contacts(self.atoms, target_poses, pocket_cutoff=4.5, hbond_cutoff=3.5)
+        if contact_info is not None:
             self.docking_last_contacts = contact_info
             pocket_residues = contact_info['pocket_residues']
             all_hbonds = contact_info['hbonds']
@@ -5357,11 +6141,83 @@ class ViewerWindow(BaseAppWindow):
             )
         else:
             self.lbl_docking_contacts.setText(
-                self.t('docking_contacts_no_receptor', active=len(active_pairs), total=len(self.docking_poses))
+                self.t('docking_contacts_no_receptor', active=active_count, total=len(self.docking_poses))
             )
 
         if render:
             self.plotter.render()
+
+    def render_docking_poses(self, focus_row=None, render: bool = True, async_compute: bool = False):
+        job_gen, token = self._next_generation('docking')
+        if not self.docking_poses:
+            self._clear_docking_actors()
+            self._finish_task_token('docking', job_gen)
+            if render:
+                self.plotter.render()
+            return
+
+        active_pairs = self.get_active_docking_poses()
+        if not active_pairs:
+            self._clear_docking_actors()
+            self.lbl_docking_contacts.setText("")
+            self._finish_task_token('docking', job_gen)
+            if render:
+                self.plotter.render()
+            return
+
+        if not self.atoms and active_pairs[0][1].atoms:
+            pts = np.array([[a['x'], a['y'], a['z']] for a in active_pairs[0][1].atoms], dtype=float)
+            self.current_centroid = pts.mean(axis=0)
+
+        thk = self.slider_thick.value() / 100.0
+        if not self.docking_pose_colors or len(self.docking_pose_colors) != len(self.docking_poses):
+            self.docking_pose_colors = compute_pose_colors(self.docking_poses)
+
+        centroid_snap = np.array(self.current_centroid, dtype=float)
+        pose_specs = [(pose, self.docking_pose_colors[r_idx]) for r_idx, pose in active_pairs]
+        target_poses = [p for _, p in active_pairs]
+        if focus_row is not None and 0 <= focus_row < len(self.docking_poses):
+            if any(r == focus_row for r, _ in active_pairs):
+                target_poses = [self.docking_poses[focus_row]]
+        atoms_snap = [dict(a) for a in self.atoms] if self.atoms else None
+
+        def _compute_docking():
+            polys = []
+            for pose, col_rgb in pose_specs:
+                token.check()
+                polys.append(
+                    build_pose_stick_mesh(pose, centroid=centroid_snap, color_rgb=col_rgb, thickness=thk)
+                )
+            contact_info = None
+            if atoms_snap:
+                token.check()
+                contact_info = analyze_pose_contacts(atoms_snap, target_poses, pocket_cutoff=4.5, hbond_cutoff=3.5)
+            return polys, contact_info
+
+        if not async_compute:
+            polys, contact_info = _compute_docking()
+            self._finish_task_token('docking', job_gen)
+            self._apply_docking_result(polys, contact_info, len(active_pairs), thk, render)
+            return
+
+        self._set_busy_ui(self.t('status_computing_docking'))
+        worker = ComputeWorker(_compute_docking, generation=job_gen, cancel_token=token)
+        sig = worker.signals
+        self._inflight_signals.add(sig)
+
+        def _on_ok(g, payload):
+            if g != self._docking_gen or token.is_cancelled():
+                return
+            polys, contact_info = payload
+            self._apply_docking_result(polys, contact_info, len(active_pairs), thk, render)
+
+        def _on_done(g):
+            self._inflight_signals.discard(sig)
+            self._finish_task_token('docking', g)
+
+        sig.result_ready.connect(_on_ok)
+        sig.finished.connect(_on_done)
+        self.thread_pool.start(worker)
 
     def export_mesh(self, ext):
         tmesh = self.current_mesh_result.tmesh if self.current_mesh_result is not None else self.current_mesh
@@ -5558,12 +6414,29 @@ class ViewerWindow(BaseAppWindow):
             self.lbl_status.setText(self.t('status_loaded', **self.last_load_info))
 
     def _apply_frame_points(self, frame_idx: int):
-        """Direct in-place GPU vertex update without scene rebuild or actor allocation."""
+        """Update main mesh and synchronized overlay actors for the target trajectory frame.
+
+        Uses fast in-place VTK point updates for fixed-topology modes when vertex counts match,
+        and safely swaps full PolyData on variable-topology modes (e.g. REP_SURFACE).
+        """
         if self.main_mesh_actor is None or not hasattr(self, 'trajectory') or self.trajectory is None:
             return
 
-        vtk_pts = self._trajectory_vtk_cache.get(frame_idx)
-        if vtk_pts is None:
+        # 1. Update in-memory atom coordinates first so overlays & inspection read current frame
+        frame_coords = self.trajectory.get_frame_coords(frame_idx)
+        for i, a in enumerate(self.atoms):
+            if i < len(frame_coords):
+                a['x'] = float(frame_coords[i, 0])
+                a['y'] = float(frame_coords[i, 1])
+                a['z'] = float(frame_coords[i, 2])
+                a['model'] = frame_idx + 1
+
+        r_mode = self.combo_rep.currentIndex()
+        variable_topology = (r_mode == 3)  # REP_SURFACE has variable marching-cubes topology
+
+        cached = self._trajectory_vtk_cache.get(frame_idx)
+        res_frame = None
+        if cached is None or (variable_topology and not isinstance(cached, pv.PolyData)):
             frame_atoms = self.trajectory.get_frame_atoms(frame_idx)
             cats = set()
             if self.chk_polymer.isChecked():
@@ -5576,7 +6449,6 @@ class ViewerWindow(BaseAppWindow):
                 cats.add('solvent')
             active_indices = [i for i, a in enumerate(frame_atoms) if a.get('category') in cats]
             if active_indices:
-                r_mode = self.combo_rep.currentIndex()
                 c_mode = self.combo_color.currentIndex()
                 thk = self.slider_thick.value() / 100.0
                 sat = self.slider_sat.value() / 100.0
@@ -5592,26 +6464,101 @@ class ViewerWindow(BaseAppWindow):
                     frame_atoms, self.bonds, active_indices, params, centroid=self.current_centroid
                 )
                 if res_frame is not None and res_frame.poly is not None:
-                    vtk_pts = numpy_to_vtk(res_frame.poly.points, deep=True)
-                    self._trajectory_vtk_cache[frame_idx] = vtk_pts
+                    if variable_topology:
+                        cached = res_frame.poly.copy(deep=True)
+                    else:
+                        cached = numpy_to_vtk(res_frame.poly.points, deep=True)
+                    self._trajectory_vtk_cache.put(frame_idx, cached)
 
-        if vtk_pts is not None:
-            mapper = self.main_mesh_actor.GetMapper()
-            if mapper is not None:
-                inp = mapper.GetInput()
-                if inp is not None and inp.GetPoints() is not None:
-                    inp.GetPoints().SetData(vtk_pts)
-                    inp.Modified()
-                    self.plotter.render()
+        # 2. Apply geometry update to main_mesh_actor safely
+        updated_poly = None
+        mapper = self.main_mesh_actor.GetMapper()
+        if cached is not None and mapper is not None:
+            inp = mapper.GetInput()
+            if isinstance(cached, pv.PolyData):
+                mapper.SetInputData(cached)
+                mapper.Modified()
+                updated_poly = cached
+            elif inp is not None and inp.GetPoints() is not None and cached.GetNumberOfTuples() == inp.GetNumberOfPoints():
+                inp.GetPoints().SetData(cached)
+                inp.Modified()
+                updated_poly = inp
+            else:
+                # Point count mismatch in non-surface mode (e.g. dynamic cartoon tessellation):
+                # safely swap full PolyData instead of corrupting VTK point buffer.
+                if res_frame is None:
+                    frame_atoms = self.trajectory.get_frame_atoms(frame_idx)
+                    cats = {
+                        c for c, chk in (
+                            ('polymer', self.chk_polymer),
+                            ('organic', self.chk_organic),
+                            ('inorganic', self.chk_inorganic),
+                            ('solvent', self.chk_solvent),
+                        ) if chk.isChecked()
+                    }
+                    active_indices = [i for i, a in enumerate(frame_atoms) if a.get('category') in cats]
+                    if active_indices:
+                        params = MeshParams(
+                            rep=r_mode,
+                            color_mode=self.combo_color.currentIndex(),
+                            thickness=self.slider_thick.value() / 100.0,
+                            saturation=self.slider_sat.value() / 100.0,
+                            smooth_iters=self.slider_smooth.value(),
+                        )
+                        res_frame = build_mesh(
+                            frame_atoms, self.bonds, active_indices, params, centroid=self.current_centroid
+                        )
+                if res_frame is not None and res_frame.poly is not None:
+                    poly_copy = res_frame.poly.copy(deep=True)
+                    self._trajectory_vtk_cache.put(frame_idx, poly_copy)
+                    mapper.SetInputData(poly_copy)
+                    mapper.Modified()
+                    updated_poly = poly_copy
 
-        # Update in-memory atom coordinates for inspection / ruler / selections
-        frame_coords = self.trajectory.get_frame_coords(frame_idx)
-        for i, a in enumerate(self.atoms):
-            if i < len(frame_coords):
-                a['x'] = float(frame_coords[i, 0])
-                a['y'] = float(frame_coords[i, 1])
-                a['z'] = float(frame_coords[i, 2])
-                a['model'] = frame_idx + 1
+            self.current_mesh = None
+            if res_frame is not None:
+                self.current_mesh_result = res_frame
+            elif self.current_mesh_result is not None and updated_poly is not None:
+                self.current_mesh_result.poly = pv.wrap(updated_poly)
+                self.current_mesh_result._tmesh = None
+
+        # 3. Synchronize dependent overlay actors with updated frame coordinates
+        if self.silhouette_actor is not None and updated_poly is not None:
+            try:
+                self.plotter.remove_actor(self.silhouette_actor)
+            except Exception:
+                pass
+            sil_col = '#e2e8f0' if self.is_dark_bg else '#0f172a'
+            try:
+                self.silhouette_actor = self.plotter.add_silhouette(
+                    pv.wrap(updated_poly), color=sil_col, line_width=2.0
+                )
+            except Exception:
+                self.silhouette_actor = None
+
+        if self.selected_indices:
+            self.render_selection()
+
+        if self.chk_interactions.isChecked():
+            self.render_interactions()
+
+        if self.ruler_selected_atoms:
+            self.update_ruler_display()
+            self.render_ruler()
+
+        if (
+            self.highlight_actor is not None
+            and self._highlight_atom_idx is not None
+            and 0 <= self._highlight_atom_idx < len(self.atoms)
+        ):
+            ha = self.atoms[self._highlight_atom_idx]
+            rel = np.array([ha['x'], ha['y'], ha['z']], dtype=float) - self.current_centroid
+            try:
+                self.highlight_actor.SetPosition(float(rel[0]), float(rel[1]), float(rel[2]))
+            except Exception:
+                pass
+
+        self.plotter.render()
 
 
 if __name__ == "__main__":

@@ -1544,7 +1544,7 @@ def detect_non_covalent_interactions(atoms) -> dict:
     }
 
 
-def analyze_structure(atoms, bonds=None) -> dict:
+def analyze_structure(atoms, bonds=None, *, interactions=None, sasa=None) -> dict:
     """Compute a complete biophysical and structural summary for ``atoms``."""
     from .sasa import compute_sasa
     if not atoms:
@@ -1615,7 +1615,7 @@ def analyze_structure(atoms, bonds=None) -> dict:
         },
         'binding_sites': find_binding_site_residues(atoms, cutoff=4.5),
         'sequences': chain_sequences(atoms),
-        'interactions': detect_non_covalent_interactions(atoms),
-        'sasa': compute_sasa(atoms),
+        'interactions': interactions if interactions is not None else detect_non_covalent_interactions(atoms),
+        'sasa': sasa if sasa is not None else compute_sasa(atoms),
     }
 

@@ -8,19 +8,37 @@ Zero Qt imports for pure domain logic and headless unit testing.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
-from .structure import PDBParser, parse_structure_text
+from .structure import parse_structure_text
+
+
+def _kabsch_transform(mobile: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return optimal rigid transform ``(R, t)`` mapping ``mobile`` onto ``target``
+    such that ``mobile @ R + t ~= target`` with ``det(R) = +1``.
+    """
+    m_pts = np.asarray(mobile, dtype=np.float64)
+    t_pts = np.asarray(target, dtype=np.float64)
+    c_m = m_pts.mean(axis=0)
+    c_t = t_pts.mean(axis=0)
+    if len(m_pts) <= 1:
+        return np.eye(3, dtype=np.float64), c_t - c_m
+    h = (m_pts - c_m).T @ (t_pts - c_t)
+    u, _, vt = np.linalg.svd(h)
+    d = -1.0 if np.linalg.det(u @ vt) < 0.0 else 1.0
+    r = u @ np.diag([1.0, 1.0, d]) @ vt
+    t = c_t - c_m @ r
+    return r, t
 
 
 def compute_frame_rmsd(
     coords: np.ndarray,
     ca_indices: np.ndarray | None = None,
-    ref_frame: int = 0
+    ref_frame: int = 0,
+    align: bool = False,
 ) -> np.ndarray:
     """Vectorized calculation of RMSD of each frame relative to `ref_frame`.
 
@@ -28,6 +46,9 @@ def compute_frame_rmsd(
         coords: Tensor of shape (K, N, 3)
         ca_indices: Optional subset of atom indices (e.g. C-alpha) of shape (M,)
         ref_frame: 0-indexed reference frame (default: 0)
+        align: If True, apply Kabsch optimal rigid-body superposition onto
+            ``ref_frame`` before computing RMSD (default: False for backward
+            compatibility with unaligned/translation-sensitive callers).
 
     Returns:
         Array of shape (K,) with RMSD values in Angstroms (np.float32).
@@ -35,10 +56,36 @@ def compute_frame_rmsd(
     if coords.ndim != 3 or coords.shape[0] == 0:
         return np.zeros(0, dtype=np.float32)
 
+    k_frames = coords.shape[0]
+    if ref_frame < 0 or ref_frame >= k_frames:
+        raise IndexError(f"ref_frame {ref_frame} out of range for {k_frames} frames")
+
     if ca_indices is not None and len(ca_indices) > 0:
         pts = coords[:, ca_indices, :]
     else:
         pts = coords
+
+    m_atoms = pts.shape[1]
+    if m_atoms == 0:
+        return np.zeros(k_frames, dtype=np.float32)
+
+    if align:
+        if m_atoms == 1:
+            return np.zeros(k_frames, dtype=np.float32)
+        pts_d = np.asarray(pts, dtype=np.float64)
+        pts_c = pts_d - np.mean(pts_d, axis=1, keepdims=True)
+        ref_c = pts_c[ref_frame]
+        norms_sq = np.einsum('kij,kij->k', pts_c, pts_c)
+        ref_norm_sq = float(norms_sq[ref_frame])
+        h_batch = np.einsum('kma,mb->kab', pts_c, ref_c)  # (K, 3, 3)
+        s = np.linalg.svd(h_batch, compute_uv=False)      # (K, 3)
+        sign = np.where(np.linalg.det(h_batch) < 0.0, -1.0, 1.0)
+        msd = np.maximum(
+            0.0,
+            (norms_sq + ref_norm_sq - 2.0 * (s[:, 0] + s[:, 1] + sign * s[:, 2])) / m_atoms,
+        )
+        msd[ref_frame] = 0.0
+        return np.sqrt(msd).astype(np.float32)
 
     ref = pts[ref_frame:ref_frame + 1, :, :]  # shape (1, M, 3)
     diff = pts - ref  # shape (K, M, 3)
@@ -49,9 +96,17 @@ def compute_frame_rmsd(
 
 def compute_pairwise_rmsd(
     coords: np.ndarray,
-    ca_indices: np.ndarray | None = None
+    ca_indices: np.ndarray | None = None,
+    align: bool = False,
 ) -> np.ndarray:
-    """Compute K x K pairwise RMSD matrix across all frames."""
+    """Compute K x K pairwise RMSD matrix across all frames in O(K^2 + K*M) memory.
+
+    Args:
+        coords: Tensor of shape (K, N, 3)
+        ca_indices: Optional subset of atom indices of shape (M,)
+        align: If True, compute Kabsch-aligned pairwise RMSD via row-wise batched
+            3x3 SVD. If False (default), compute unaligned RMSD via Gram matrix.
+    """
     if coords.ndim != 3 or coords.shape[0] == 0:
         return np.zeros((0, 0), dtype=np.float32)
 
@@ -60,10 +115,40 @@ def compute_pairwise_rmsd(
     else:
         pts = coords
 
-    # pts: shape (K, M, 3)
-    diff = pts[:, None, :, :] - pts[None, :, :, :]  # (K, K, M, 3)
-    sq_dist = np.sum(diff ** 2, axis=-1)  # (K, K, M)
-    return np.sqrt(np.mean(sq_dist, axis=-1)).astype(np.float32)
+    k_frames, m_atoms, _ = pts.shape
+    if m_atoms == 0 or k_frames == 1:
+        return np.zeros((k_frames, k_frames), dtype=np.float32)
+
+    if not align:
+        # Gram matrix: ||a - b||^2 = ||a||^2 + ||b||^2 - 2 a.b in O(K^2) memory
+        flat = np.asarray(pts, dtype=np.float64).reshape(k_frames, 3 * m_atoms)
+        sq_norms = np.einsum('ij,ij->i', flat, flat)
+        dist_sq = sq_norms[:, None] + sq_norms[None, :] - 2.0 * (flat @ flat.T)
+        np.maximum(dist_sq, 0.0, out=dist_sq)
+        np.fill_diagonal(dist_sq, 0.0)
+        return np.sqrt(dist_sq / m_atoms).astype(np.float32)
+
+    if m_atoms == 1:
+        return np.zeros((k_frames, k_frames), dtype=np.float32)
+
+    # Row-wise batched Kabsch SVD: O(K * 3 * 3) temporary memory per row
+    pts_d = np.asarray(pts, dtype=np.float64)
+    pts_c = pts_d - np.mean(pts_d, axis=1, keepdims=True)
+    norms_sq = np.einsum('kij,kij->k', pts_c, pts_c)
+    out = np.zeros((k_frames, k_frames), dtype=np.float32)
+
+    for i in range(k_frames - 1):
+        h_batch = np.einsum('ma,jmb->jab', pts_c[i], pts_c[i + 1:])  # (K-1-i, 3, 3)
+        s = np.linalg.svd(h_batch, compute_uv=False)                 # (K-1-i, 3)
+        sign = np.where(np.linalg.det(h_batch) < 0.0, -1.0, 1.0)
+        msd = np.maximum(
+            0.0,
+            (norms_sq[i] + norms_sq[i + 1:] - 2.0 * (s[:, 0] + s[:, 1] + sign * s[:, 2])) / m_atoms,
+        )
+        row_rmsd = np.sqrt(msd).astype(np.float32)
+        out[i, i + 1:] = row_rmsd
+        out[i + 1:, i] = row_rmsd
+    return out
 
 
 def compute_radius_of_gyration(coords: np.ndarray) -> np.ndarray:
@@ -77,10 +162,45 @@ def compute_radius_of_gyration(coords: np.ndarray) -> np.ndarray:
     return np.sqrt(np.mean(sq_dist, axis=-1)).astype(np.float32)
 
 
-def compute_rmsf(coords: np.ndarray) -> np.ndarray:
-    """Compute per-atom Root Mean Square Fluctuation (RMSF) over all frames: shape (N,)."""
+def compute_rmsf(
+    coords: np.ndarray,
+    align: bool = False,
+    ca_indices: np.ndarray | None = None,
+    ref_frame: int = 0,
+) -> np.ndarray:
+    """Compute per-atom Root Mean Square Fluctuation (RMSF) over all frames: shape (N,).
+
+    Args:
+        coords: Tensor of shape (K, N, 3)
+        align: If True, Kabsch-align every frame onto ``ref_frame`` (using
+            ``ca_indices`` if provided, else all atoms) before computing
+            fluctuations around the mean position.
+        ca_indices: Optional subset of atom indices used to fit the Kabsch
+            alignment when ``align=True``.
+        ref_frame: 0-indexed reference frame for Kabsch alignment (default: 0).
+    """
     if coords.ndim != 3 or coords.shape[0] == 0:
         return np.zeros(0, dtype=np.float32)
+
+    k_frames = coords.shape[0]
+    if align:
+        if ref_frame < 0 or ref_frame >= k_frames:
+            raise IndexError(f"ref_frame {ref_frame} out of range for {k_frames} frames")
+        coords_d = np.asarray(coords, dtype=np.float64)
+        use_subset = ca_indices is not None and len(ca_indices) > 0
+        ref_fit = coords_d[ref_frame, ca_indices, :] if use_subset else coords_d[ref_frame]
+        aligned = np.empty_like(coords_d)
+        aligned[ref_frame] = coords_d[ref_frame]
+        for k in range(k_frames):
+            if k == ref_frame:
+                continue
+            mob_fit = coords_d[k, ca_indices, :] if use_subset else coords_d[k]
+            r, t = _kabsch_transform(mob_fit, ref_fit)
+            aligned[k] = coords_d[k] @ r + t
+        mean_pos = np.mean(aligned, axis=0, keepdims=True)
+        diff = aligned - mean_pos
+        sq_dist = np.sum(diff ** 2, axis=-1)
+        return np.sqrt(np.mean(sq_dist, axis=0)).astype(np.float32)
 
     mean_pos = np.mean(coords, axis=0, keepdims=True)  # (1, N, 3)
     diff = coords - mean_pos  # (K, N, 3)
@@ -160,17 +280,22 @@ class Trajectory:
             return float(self.rmsd_series[idx])
         return 0.0
 
-    def compute_rmsd_to_frame(self, ref_frame: int) -> np.ndarray:
+    def compute_rmsd_to_frame(self, ref_frame: int, align: bool = False) -> np.ndarray:
         """Calculate RMSD series of all frames relative to specified reference frame."""
-        return compute_frame_rmsd(self.coords, self.ca_indices, ref_frame=ref_frame)
+        return compute_frame_rmsd(self.coords, self.ca_indices, ref_frame=ref_frame, align=align)
 
-    def compute_pairwise_rmsd(self) -> np.ndarray:
+    def compute_pairwise_rmsd(self, align: bool = False) -> np.ndarray:
         """Calculate K x K pairwise RMSD matrix across all frames."""
-        return compute_pairwise_rmsd(self.coords, self.ca_indices)
+        return compute_pairwise_rmsd(self.coords, self.ca_indices, align=align)
 
-    def compute_rmsf(self) -> np.ndarray:
+    def compute_rmsf(self, align: bool = False, ref_frame: int = 0) -> np.ndarray:
         """Calculate per-atom Root Mean Square Fluctuation (RMSF)."""
-        return compute_rmsf(self.coords)
+        return compute_rmsf(
+            self.coords,
+            align=align,
+            ca_indices=self.ca_indices if align else None,
+            ref_frame=ref_frame,
+        )
 
     def compute_rg(self) -> np.ndarray:
         """Calculate radius of gyration (Rg) across all frames."""

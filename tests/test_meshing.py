@@ -220,3 +220,28 @@ def test_trimesh_conversion_deferred_until_export_or_taubin(system, monkeypatch)
     assert res_surf_smooth._tmesh is not None
     _ = res_surf_smooth.tmesh
     assert len(calls) == 1
+
+
+def test_surface_narrow_band_watertight_across_large_extent_and_scale():
+    """MV-1: Narrow-band voxel splatting stays watertight even when grid spacing scales up, and runs fast."""
+    import time
+
+    # Wide molecule (>180 A span) forces spacing to grow; padding must still keep mesh watertight
+    coords = np.array([[0.0, 0.0, 0.0], [190.0, 0.0, 0.0], [95.0, 95.0, 0.0]], dtype=float)
+    lines = [atom_line(i + 1, 'CA', 'ALA', 'A', i + 1, *p, elem='C') for i, p in enumerate(coords)]
+    atoms_wide = PDBParser.parse_text("\n".join(lines) + "\n")
+    res_wide = build_mesh(atoms_wide, [], range(len(atoms_wide)), MeshParams(rep=REP_SURFACE, smooth_iters=0))
+    assert res_wide is not None
+    assert res_wide.tmesh.is_watertight and res_wide.tmesh.volume > 0
+
+    # Scale test: 3,000 atoms in a compact globular box
+    rng = np.random.default_rng(11)
+    pts = rng.uniform(0.0, 40.0, size=(3000, 3))
+    lines_big = [atom_line(i + 1, 'C', 'LIG', 'A', 1, *p, elem='C', het=True) for i, p in enumerate(pts)]
+    atoms_big = PDBParser.parse_text("\n".join(lines_big) + "\n")
+    t0 = time.perf_counter()
+    res_big = build_mesh(atoms_big, [], range(len(atoms_big)), MeshParams(rep=REP_SURFACE, smooth_iters=0))
+    elapsed = time.perf_counter() - t0
+    assert res_big is not None and res_big.n_faces > 0
+    assert res_big.tmesh.is_watertight and res_big.tmesh.volume > 0
+    assert elapsed < 10.0

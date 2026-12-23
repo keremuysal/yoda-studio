@@ -268,32 +268,72 @@ def cartoon_tubes(atoms, active, colors, centroid, thickness):
 def surface_mesh(coords, radii, colors, thickness, probe=0.0):
     """VDW isosurface from the signed distance ``min_i(|x - c_i| - r_i)``.
 
-    The grid spacing adapts to the molecule size (0.5 - 1.5 A, capped at ~3.5 M points)
-    and the 8 nearest atoms are examined so atoms with different radii are handled
-    correctly.
+    Uses narrow-band voxel splatting over each atom's local bounding box instead
+    of a global KDTree query over all grid points, keeping peak RAM low while
+    preserving at least 3 voxels of exterior padding for watertight Marching Cubes.
     """
     n = len(coords)
     if n == 0:
         return None
-    r = radii * thickness + probe
-    pad = float(r.max()) + 2.5
-    mn, mx = coords.min(axis=0) - pad, coords.max(axis=0) + pad
-    extent = (mx - mn)
-    spacing = float(np.clip(extent.max() / 110.0, 0.5, 1.5))
-    while np.prod(np.ceil(extent / spacing) + 1) > 3.5e6:
+    coords_f = np.asarray(coords, dtype=np.float32)
+    r = np.asarray(radii, dtype=np.float32) * np.float32(thickness) + np.float32(probe)
+    max_r = float(r.max())
+    c_min = coords_f.min(axis=0).astype(np.float64)
+    c_max = coords_f.max(axis=0).astype(np.float64)
+
+    raw_extent = (c_max - c_min) + 2.0 * (max_r + 2.5)
+    spacing = float(np.clip(raw_extent.max() / 110.0, 0.5, 1.5))
+    while True:
+        # Keep >= 3 voxels of exterior padding outside max_r so boundary SDF > 0 (watertight)
+        pad = max_r + max(2.5, 3.0 * spacing)
+        mn = c_min - pad
+        mx = c_max + pad
+        extent = mx - mn
+        dims = np.ceil(extent / spacing).astype(int) + 1
+        if int(np.prod(dims)) <= 3_500_000:
+            break
         spacing *= 1.15
-    dims = (np.ceil(extent / spacing).astype(int) + 1)
-    grid = pv.ImageData(dimensions=tuple(int(d) for d in dims), spacing=(spacing,) * 3, origin=tuple(mn))
-    pts = np.asarray(grid.points)
-    tree = cKDTree(coords)
-    k = min(8, n)
-    d, idx = tree.query(pts, k=k, workers=-1)
-    if k == 1:
-        d, idx = d[:, None], idx[:, None]
-    grid.point_data['values'] = (d - r[idx]).min(axis=1)
+
+    nx, ny, nz = int(dims[0]), int(dims[1]), int(dims[2])
+    band = max(2.0 * spacing, 1.5)
+    fill_val = np.float32(band + spacing)
+    # C-order (nz, ny, nx) flattens with x fastest, matching VTK ImageData point ordering
+    field = np.full((nz, ny, nx), fill_val, dtype=np.float32)
+
+    inv_s = 1.0 / spacing
+    ox, oy, oz = float(mn[0]), float(mn[1]), float(mn[2])
+    xs_all = (ox + np.arange(nx, dtype=np.float64) * spacing).astype(np.float32)
+    ys_all = (oy + np.arange(ny, dtype=np.float64) * spacing).astype(np.float32)
+    zs_all = (oz + np.arange(nz, dtype=np.float64) * spacing).astype(np.float32)
+
+    reach = r + np.float32(band)
+    ix0 = np.maximum(0, np.floor((coords_f[:, 0] - reach - ox) * inv_s).astype(np.intp))
+    ix1 = np.minimum(nx, np.ceil((coords_f[:, 0] + reach - ox) * inv_s).astype(np.intp) + 1)
+    iy0 = np.maximum(0, np.floor((coords_f[:, 1] - reach - oy) * inv_s).astype(np.intp))
+    iy1 = np.minimum(ny, np.ceil((coords_f[:, 1] + reach - oy) * inv_s).astype(np.intp) + 1)
+    iz0 = np.maximum(0, np.floor((coords_f[:, 2] - reach - oz) * inv_s).astype(np.intp))
+    iz1 = np.minimum(nz, np.ceil((coords_f[:, 2] + reach - oz) * inv_s).astype(np.intp) + 1)
+
+    for i in range(n):
+        x0, x1 = ix0[i], ix1[i]
+        y0, y1 = iy0[i], iy1[i]
+        z0, z1 = iz0[i], iz1[i]
+        if x0 >= x1 or y0 >= y1 or z0 >= z1:
+            continue
+        dx = xs_all[x0:x1] - coords_f[i, 0]
+        dy = ys_all[y0:y1] - coords_f[i, 1]
+        dz = zs_all[z0:z1] - coords_f[i, 2]
+        dist_sq = (dz * dz)[:, None, None] + (dy * dy)[None, :, None] + (dx * dx)[None, None, :]
+        sdf = np.sqrt(dist_sq) - r[i]
+        sub = field[z0:z1, y0:y1, x0:x1]
+        np.minimum(sub, sdf, out=sub)
+
+    grid = pv.ImageData(dimensions=(nx, ny, nz), spacing=(spacing,) * 3, origin=(ox, oy, oz))
+    grid.point_data['values'] = field.ravel()
     surf = grid.contour(isosurfaces=[0.0], scalars='values')
     if surf.n_points == 0:
         return None
+    tree = cKDTree(coords_f)
     _, near = tree.query(np.asarray(surf.points), k=1, workers=-1)
     surf.point_data.clear()
     surf['RGB'] = _to_u8(colors[near])

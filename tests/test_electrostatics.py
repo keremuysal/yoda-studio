@@ -313,3 +313,86 @@ def test_polyatomic_po4_so4_and_modified_residue_ca_hetatm_charges():
     # Genuine monatomic Calcium ion must still get +2.0e
     assert get_partial_charge('CA', 'CA', elem='CA', is_het=True) == pytest.approx(2.0)
     assert get_partial_charge('CAL', 'CA', elem='CA', is_het=True) == pytest.approx(2.0)
+
+
+def test_ckdtree_matches_bruteforce_and_cutoff_none_fallback():
+    """MV-1: cKDTree cutoff path matches explicit brute-force and cutoff=None evaluates full range."""
+    rng = np.random.default_rng(42)
+    atom_coords = rng.uniform(-15.0, 15.0, size=(120, 3)).astype(np.float32)
+    charges = rng.uniform(-0.8, 0.8, size=(120,)).astype(np.float32)
+    surface_pts = rng.uniform(-16.0, 16.0, size=(60, 3)).astype(np.float32)
+    # Include an exact-coincident point (distance == 0) to ensure MIN_DISTANCE clamping works
+    surface_pts[0] = atom_coords[0]
+
+    def _ref_coulomb(pts, coords, q, eps, cutoff, ionic_strength=0.0):
+        diff = pts[:, None, :] - coords[None, :, :]
+        d2 = np.sum(diff * diff, axis=-1)
+        mask = (d2 <= cutoff * cutoff) if cutoff is not None else np.ones_like(d2, dtype=bool)
+        eff_d2 = np.maximum(d2, 0.5 * 0.5)
+        dist = np.sqrt(eff_d2)
+        kappa = np.sqrt(ionic_strength) / 3.04 if ionic_strength > 0.0 else 0.0
+        screen = np.exp(-kappa * dist) if kappa > 0.0 else 1.0
+        if eps == 'distance_dependent':
+            inv = np.where(mask, screen / (4.0 * eff_d2), 0.0)
+        else:
+            inv = np.where(mask, screen / (eps * dist), 0.0)
+        return np.clip(560.4583 * (inv @ q), -10.0, 10.0).astype(np.float32)
+
+    for dielectric in (78.5, 4.0, 'distance_dependent'):
+        for cutoff in (10.0, None):
+            got = compute_coulomb_potential(surface_pts, atom_coords, charges, dielectric=dielectric, cutoff=cutoff)
+            ref = _ref_coulomb(surface_pts, atom_coords, charges, dielectric, cutoff)
+            np.testing.assert_allclose(got, ref, atol=1e-4, rtol=1e-4)
+
+
+def test_debye_huckel_ionic_screening_attenuation():
+    """MV-1: Debye-Huckel screening reduces |phi| by exp(-kappa * r) and preserves ionic_strength=0."""
+    coords = np.array([[0.0, 0.0, 0.0]], dtype=np.float32)
+    q = np.array([1.0], dtype=np.float32)
+    pts = np.array([[2.0, 0.0, 0.0], [6.0, 0.0, 0.0], [10.0, 0.0, 0.0]], dtype=np.float32)
+    r = np.array([2.0, 6.0, 10.0], dtype=np.float32)
+
+    pot_0 = compute_coulomb_potential(pts, coords, q, dielectric=78.5, ionic_strength=0.0)
+    pot_phys = compute_coulomb_potential(pts, coords, q, dielectric=78.5, ionic_strength=0.15)
+    pot_high = compute_coulomb_potential(pts, coords, q, dielectric=78.5, ionic_strength=0.50)
+
+    kappa_phys = np.sqrt(0.15) / 3.04
+    np.testing.assert_allclose(pot_phys, pot_0 * np.exp(-kappa_phys * r), atol=1e-5, rtol=1e-5)
+    assert np.all(pot_0 > pot_phys)
+    assert np.all(pot_phys > pot_high)
+    assert np.all(pot_high > 0.0)
+
+    # Full-range (cutoff=None) also applies Debye-Huckel identically
+    pot_phys_full = compute_coulomb_potential(pts, coords, q, dielectric=78.5, cutoff=None, ionic_strength=0.15)
+    np.testing.assert_allclose(pot_phys_full, pot_phys, atol=1e-5)
+
+    with pytest.raises(ValueError):
+        compute_coulomb_potential(pts, coords, q, ionic_strength=-0.1)
+    with pytest.raises(ValueError):
+        compute_coulomb_potential(pts, coords, q, dielectric=0.0)
+
+
+def test_esp_ckdtree_scale_and_memory():
+    """MV-1: Large ESP evaluation (8k charged atoms x 4k vertices) stays fast and low-memory."""
+    import time
+    import tracemalloc
+
+    rng = np.random.default_rng(7)
+    atom_coords = rng.uniform(0.0, 120.0, size=(8000, 3)).astype(np.float32)
+    charges = rng.uniform(-0.5, 0.5, size=(8000,)).astype(np.float32)
+    surface_pts = rng.uniform(0.0, 120.0, size=(4000, 3)).astype(np.float32)
+
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    pot = compute_coulomb_potential(
+        surface_pts, atom_coords, charges, dielectric=78.5, cutoff=15.0, ionic_strength=0.15
+    )
+    elapsed = time.perf_counter() - t0
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert pot.shape == (4000,)
+    assert np.all(np.isfinite(pot))
+    assert elapsed < 5.0
+    # Old brute-force chunked array would allocate >100 MB per chunk; cKDTree stays well below 64 MB
+    assert peak_bytes < 64 * 1024 * 1024

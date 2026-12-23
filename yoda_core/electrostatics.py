@@ -10,6 +10,8 @@ Provides:
 """
 from __future__ import annotations
 
+from itertools import chain
+
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -393,12 +395,19 @@ def compute_coulomb_potential(
     dielectric: float | str = DEFAULT_DIELECTRIC_SOLVENT,
     cutoff: float | None = DEFAULT_CUTOFF,
     clamp: tuple[float, float] = (ESP_CLAMP_MIN, ESP_CLAMP_MAX),
-    chunk_size: int = 1000
+    chunk_size: int = 1000,
+    ionic_strength: float = 0.0,
 ) -> np.ndarray:
     """Compute normalized Coulombic electrostatic potential at surface vertices.
 
-    Formula:
-        phi(r_s) = sum_{i=1}^N (q_i / (4 * pi * eps_0 * eps_r * ||r_s - r_i||))
+    Formula (with optional Debye-Huckel ionic screening):
+        phi(r_s) = sum_{i=1}^N (q_i * exp(-kappa * r) / (4 * pi * eps_0 * eps_r * r))
+    where ``kappa = sqrt(I) / 3.04`` (A^-1) for aqueous ionic strength ``I`` in Molar
+    at 298.15 K (``kappa = 0`` when ``ionic_strength == 0.0``).
+
+    When ``cutoff`` is specified, uses ``scipy.spatial.cKDTree`` spatial queries
+    in ``O(M * K_cutoff)`` time and memory. When ``cutoff is None``, falls back
+    to chunked full-range evaluation.
 
     Parameters
     ----------
@@ -418,12 +427,18 @@ def compute_coulomb_potential(
         Clamping bounds in thermal voltage units [k_B * T / e], default (-10.0, 10.0).
     chunk_size : int
         Number of surface vertices evaluated per vectorized block.
+    ionic_strength : float
+        Ionic strength in Molar (e.g. 0.15 for physiological saline). Defaults to
+        0.0 (unscreened Coulomb potential).
 
     Returns
     -------
     np.ndarray, shape (M,)
         Clamped electrostatic potential values in units of k_B * T / e.
     """
+    if ionic_strength < 0.0:
+        raise ValueError(f"ionic_strength must be >= 0.0, got {ionic_strength}")
+
     pts = np.asarray(surface_points, dtype=np.float32)
     coords = np.asarray(atom_coords, dtype=np.float32)
     q = np.asarray(charges, dtype=np.float32)
@@ -435,45 +450,71 @@ def compute_coulomb_potential(
     if n == 0 or np.all(q == 0):
         return np.zeros(m, dtype=np.float32)
 
+    is_dist_dep = isinstance(dielectric, str) and dielectric.lower() in ('distance_dependent', '4r', 'dist_dep')
+    eps_const = float(dielectric) if not is_dist_dep else 1.0
+    if not is_dist_dep and eps_const <= 0.0:
+        raise ValueError(f"dielectric must be positive, got {dielectric}")
+
+    if cutoff is not None and cutoff <= 0.0:
+        return np.zeros(m, dtype=np.float32)
+
     # Filter out zero-charge atoms to accelerate distance evaluation
     non_zero = np.abs(q) > 1e-6
     if not np.any(non_zero):
         return np.zeros(m, dtype=np.float32)
     coords = coords[non_zero]
     q = q[non_zero]
-    n = len(coords)
 
-    is_dist_dep = isinstance(dielectric, str) and dielectric.lower() in ('distance_dependent', '4r', 'dist_dep')
-    eps_const = float(dielectric) if not is_dist_dep else 1.0
-
+    kappa = float(np.sqrt(ionic_strength) / 3.04) if ionic_strength > 0.0 else 0.0
+    min_dist_sq = float(MIN_DISTANCE * MIN_DISTANCE)
     pot = np.zeros(m, dtype=np.float32)
-    cutoff_sq = (cutoff * cutoff) if cutoff is not None else float('inf')
 
-    # Chunked vectorized evaluation (M_chunk x N)
-    for i in range(0, m, chunk_size):
-        chunk = pts[i:i + chunk_size]  # (K, 3)
-        # Vectorized pairwise differences: (K, 1, 3) - (1, N, 3) -> (K, N, 3)
-        diff = chunk[:, None, :] - coords[None, :, :]
-        dist_sq = np.sum(diff * diff, axis=-1)  # (K, N)
-
-        # Apply cutoff mask
-        if cutoff is not None:
-            mask = dist_sq <= cutoff_sq
-        else:
-            mask = np.ones_like(dist_sq, dtype=bool)
-
-        dist = np.sqrt(np.maximum(dist_sq, MIN_DISTANCE * MIN_DISTANCE))
-
-        if is_dist_dep:
-            # eps(r) = 4 * r => potential term = q / (4 * r^2)
-            inv_eff = np.where(mask, 1.0 / (4.0 * np.maximum(dist_sq, MIN_DISTANCE * MIN_DISTANCE)), 0.0)
-        else:
-            # Constant dielectric eps_const
-            inv_eff = np.where(mask, 1.0 / (eps_const * dist), 0.0)
-
-        # Matrix-vector product (K, N) @ (N,) -> (K,)
-        chunk_pot = C_THERMAL * (inv_eff @ q)
-        pot[i:i + chunk_size] = chunk_pot
+    if cutoff is not None:
+        # Spatial cutoff path: O(M * K_cutoff) via cKDTree
+        atom_tree = cKDTree(coords)
+        cutoff_f = float(cutoff)
+        for i in range(0, m, chunk_size):
+            chunk = pts[i:i + chunk_size]
+            k_len = len(chunk)
+            neighbors = atom_tree.query_ball_point(chunk, r=cutoff_f)
+            lengths = np.fromiter((len(nb) for nb in neighbors), dtype=np.intp, count=k_len)
+            total_pairs = int(lengths.sum())
+            if total_pairs == 0:
+                continue
+            pt_idx = np.repeat(np.arange(k_len, dtype=np.intp), lengths)
+            atom_idx = np.fromiter(chain.from_iterable(neighbors), dtype=np.intp, count=total_pairs)
+            diff = chunk[pt_idx] - coords[atom_idx]
+            dist_sq = np.einsum('ij,ij->i', diff, diff)
+            eff_dist_sq = np.maximum(dist_sq, min_dist_sq)
+            if is_dist_dep:
+                term = q[atom_idx] / (4.0 * eff_dist_sq)
+                if kappa > 0.0:
+                    term = term * np.exp(-kappa * np.sqrt(eff_dist_sq))
+            else:
+                dist = np.sqrt(eff_dist_sq)
+                term = q[atom_idx] / (eps_const * dist)
+                if kappa > 0.0:
+                    term = term * np.exp(-kappa * dist)
+            chunk_pot = np.bincount(pt_idx, weights=term, minlength=k_len)
+            pot[i:i + chunk_size] = (C_THERMAL * chunk_pot).astype(np.float32)
+    else:
+        # Full-range fallback (cutoff=None): chunked vectorized evaluation (M_chunk x N)
+        for i in range(0, m, chunk_size):
+            chunk = pts[i:i + chunk_size]  # (K, 3)
+            diff = chunk[:, None, :] - coords[None, :, :]
+            dist_sq = np.sum(diff * diff, axis=-1)  # (K, N)
+            eff_dist_sq = np.maximum(dist_sq, min_dist_sq)
+            if is_dist_dep:
+                inv_eff = 1.0 / (4.0 * eff_dist_sq)
+                if kappa > 0.0:
+                    inv_eff = inv_eff * np.exp(-kappa * np.sqrt(eff_dist_sq))
+            else:
+                dist = np.sqrt(eff_dist_sq)
+                inv_eff = 1.0 / (eps_const * dist)
+                if kappa > 0.0:
+                    inv_eff = inv_eff * np.exp(-kappa * dist)
+            chunk_pot = C_THERMAL * (inv_eff @ q)
+            pot[i:i + chunk_size] = chunk_pot
 
     # Clamp output into thermal voltage window [-10.0, +10.0] k_B*T/e
     lo, hi = clamp

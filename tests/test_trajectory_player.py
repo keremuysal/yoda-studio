@@ -314,3 +314,91 @@ def test_mmcif_multi_model_trajectory():
     assert traj.coords.shape == (3, 4, 3)
     assert traj.rmsd_series[0] == pytest.approx(0.0, abs=1e-5)
     assert traj.rmsd_series[1] > 0.0
+
+
+def test_kabsch_aligned_vs_unaligned_rmsd_and_rmsf():
+    """MV-1: Rigid translation/rotation gives >0 unaligned RMSD/RMSF but ~0 Kabsch-aligned RMSD/RMSF."""
+    from yoda_core.structure_align import kabsch
+
+    base = np.asarray(helix_ca(15), dtype=np.float32)  # (15, 3)
+    # Build 5 frames: pure rigid-body rotations + translations
+    frames = [base]
+    for k in range(1, 5):
+        ang = 0.4 * k
+        c, s = np.cos(ang), np.sin(ang)
+        rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        shift = np.array([5.0 * k, -3.0 * k, 2.0 * k], dtype=np.float32)
+        frames.append(base @ rot + shift)
+    rigid_coords = np.stack(frames, axis=0)  # (5, 15, 3)
+
+    # Unaligned (default align=False) detects the rigid displacement
+    rmsd_unaligned = compute_frame_rmsd(rigid_coords, align=False)
+    pw_unaligned = compute_pairwise_rmsd(rigid_coords, align=False)
+    rmsf_unaligned = compute_rmsf(rigid_coords, align=False)
+    assert np.all(rmsd_unaligned[1:] > 1.0)
+    assert np.all(pw_unaligned[0, 1:] > 1.0)
+    assert np.mean(rmsf_unaligned) > 1.0
+
+    # Kabsch-aligned (align=True) eliminates rigid rotation + translation
+    rmsd_aligned = compute_frame_rmsd(rigid_coords, align=True)
+    pw_aligned = compute_pairwise_rmsd(rigid_coords, align=True)
+    rmsf_aligned = compute_rmsf(rigid_coords, align=True)
+    np.testing.assert_allclose(rmsd_aligned, 0.0, atol=1e-4)
+    np.testing.assert_allclose(pw_aligned, 0.0, atol=1e-4)
+    np.testing.assert_allclose(rmsf_aligned, 0.0, atol=1e-4)
+
+    # Non-rigid deformation: aligned RMSD matches explicit Kabsch and is <= unaligned RMSD
+    rng = np.random.default_rng(123)
+    deformed = rigid_coords.copy()
+    deformed[1:] += rng.normal(0.0, 0.5, size=deformed[1:].shape).astype(np.float32)
+    def_unaligned = compute_frame_rmsd(deformed, align=False)
+    def_aligned = compute_frame_rmsd(deformed, align=True)
+    assert np.all(def_aligned[1:] > 0.05)
+    assert np.all(def_aligned <= def_unaligned + 1e-5)
+
+    for k in range(5):
+        r, t = kabsch(deformed[k], deformed[0])
+        expected = float(np.sqrt(np.mean(np.sum((deformed[k] @ r + t - deformed[0]) ** 2, axis=-1))))
+        assert def_aligned[k] == pytest.approx(expected, abs=1e-4)
+
+    pw_def_aligned = compute_pairwise_rmsd(deformed, align=True)
+    np.testing.assert_allclose(pw_def_aligned, pw_def_aligned.T, atol=1e-5)
+    np.testing.assert_allclose(pw_def_aligned[0], def_aligned, atol=1e-4)
+
+    # Out-of-range ref_frame raises IndexError
+    with pytest.raises(IndexError):
+        compute_frame_rmsd(deformed, ref_frame=99)
+    with pytest.raises(IndexError):
+        compute_rmsf(deformed, align=True, ref_frame=99)
+
+
+def test_pairwise_rmsd_gram_matches_bruteforce_and_low_memory():
+    """MV-1: Gram-matrix pairwise RMSD matches brute force and avoids O(K^2 * M) memory blowup."""
+    import tracemalloc
+
+    rng = np.random.default_rng(99)
+    small = rng.normal(0.0, 10.0, size=(12, 40, 3)).astype(np.float32)
+    diff = small[:, None, :, :] - small[None, :, :, :]
+    ref_pw = np.sqrt(np.mean(np.sum(diff ** 2, axis=-1), axis=-1)).astype(np.float32)
+    got_pw = compute_pairwise_rmsd(small, align=False)
+    np.testing.assert_allclose(got_pw, ref_pw, atol=1e-4, rtol=1e-4)
+
+    # Scale / memory check: K=180, M=400 (old 4D tensor would require ~155 MB)
+    large = rng.normal(0.0, 10.0, size=(180, 400, 3)).astype(np.float32)
+    tracemalloc.start()
+    pw_large = compute_pairwise_rmsd(large, align=False)
+    _, peak_unaligned = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert pw_large.shape == (180, 180)
+    np.testing.assert_allclose(np.diag(pw_large), 0.0, atol=1e-5)
+    np.testing.assert_allclose(pw_large, pw_large.T, atol=1e-5)
+    assert peak_unaligned < 32 * 1024 * 1024
+
+    tracemalloc.start()
+    pw_large_aligned = compute_pairwise_rmsd(large, align=True)
+    _, peak_aligned = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert pw_large_aligned.shape == (180, 180)
+    np.testing.assert_allclose(np.diag(pw_large_aligned), 0.0, atol=1e-5)
+    np.testing.assert_allclose(pw_large_aligned, pw_large_aligned.T, atol=1e-5)
+    assert peak_aligned < 32 * 1024 * 1024

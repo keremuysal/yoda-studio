@@ -364,3 +364,116 @@ ATOM 2 C CA . GLY A 2 . ? 4.000 5.000 6.000 12.00 . . . 1
     assert atoms[1]['chain'] == 'A' and atoms[1]['resi'] == 2
     assert atoms[1]['res_name'] == 'GLY' and atoms[1]['name'] == 'CA'
 
+
+def test_single_pass_mmcif_avoids_rescan_and_parses_all_metadata(monkeypatch):
+    """MV-1: parse_mmcif_text uses single-pass dispatcher (zero _read_cif_category calls) and parses metadata + SS."""
+    import yoda_core.structure as struct_mod
+
+    def _forbid_rescan(*args, **kwargs):
+        raise AssertionError("_read_cif_category must not be called by single-pass parse_mmcif_text")
+
+    monkeypatch.setattr(struct_mod, "_read_cif_category", _forbid_rescan)
+
+    cif = """data_1MV1
+_entry.id 1MV1
+_struct.title
+;Single-pass mmCIF test
+with multi-line title
+;
+_exptl.method 'X-RAY DIFFRACTION'
+_refine.ls_d_res_high 1.45
+_struct_keywords.pdbx_keywords 'HYDROLASE'
+_database_PDB_rev.date_original 2025-01-15
+loop_
+_unwanted_dummy.id
+_unwanted_dummy.text
+1 'ignored'
+2 'also ignored'
+loop_
+_struct_conf.conf_type_id
+_struct_conf.beg_auth_asym_id
+_struct_conf.beg_auth_seq_id
+_struct_conf.end_auth_seq_id
+HELX_P 1 1 2
+HELX_P A 1 2
+loop_
+_struct_sheet_range.beg_auth_asym_id
+_struct_sheet_range.beg_auth_seq_id
+_struct_sheet_range.end_auth_seq_id
+A 3 4
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.B_iso_or_equiv
+_atom_site.auth_asym_id
+_atom_site.auth_comp_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 C CA . ALA A 1 1 ? 0.0 0.0 0.0 10.0 A ALA CA 1
+# comment inside _atom_site loop
+ATOM 2 C CA . ALA A 2 ? ? 3.8 0.0 0.0 11.0 ? ? ? 1
+ATOM 3 C CA . VAL A 3 3 ? 7.6 0.0 0.0 12.0 A VAL CA 1
+ATOM 4 C CA . VAL A 4 4 ? 11.4 0.0 0.0 13.0 A VAL CA 1
+HETATM 5 O "O5'" . LIG B . 100 ? 15.0 1.0 2.0 20.0 B LIG "O5'" 1
+#
+"""
+    atoms, rep = parse_mmcif_text(cif)
+    assert len(atoms) == 5
+    assert rep.structure_id == "1MV1"
+    assert "Single-pass mmCIF test" in rep.title and "multi-line title" in rep.title
+    assert rep.exp_method == "X-RAY DIFFRACTION"
+    assert rep.resolution == 1.45
+    assert rep.classification == "HYDROLASE"
+    assert rep.dep_date == "2025-01-15"
+    assert rep.ss_source == "file"
+    assert [a['ss'] for a in atoms[:4]] == ['H', 'H', 'E', 'E']
+    assert atoms[1]['chain'] == 'A' and atoms[1]['resi'] == 2 and atoms[1]['name'] == 'CA'
+    assert atoms[4]['name'] == "O5'"
+
+
+def test_single_pass_mmcif_large_file_performance():
+    """MV-1: 20,000 unquoted _atom_site rows parse cleanly and rapidly on the str.split() fast path."""
+    import time
+
+    header = [
+        "data_BIG",
+        "loop_",
+        "_atom_site.group_PDB",
+        "_atom_site.id",
+        "_atom_site.type_symbol",
+        "_atom_site.label_atom_id",
+        "_atom_site.label_alt_id",
+        "_atom_site.label_comp_id",
+        "_atom_site.label_asym_id",
+        "_atom_site.label_seq_id",
+        "_atom_site.Cartn_x",
+        "_atom_site.Cartn_y",
+        "_atom_site.Cartn_z",
+        "_atom_site.B_iso_or_equiv",
+        "_atom_site.pdbx_PDB_model_num",
+    ]
+    n_atoms = 20000
+    rows = [
+        f"ATOM {i} C CA . ALA A {i} {i * 0.1:.3f} {i * 0.05:.3f} 0.000 20.00 1"
+        for i in range(1, n_atoms + 1)
+    ]
+    cif_text = "\n".join(header + rows) + "\n"
+
+    t0 = time.perf_counter()
+    atoms, rep = parse_mmcif_text(cif_text)
+    elapsed = time.perf_counter() - t0
+    assert len(atoms) == n_atoms
+    assert rep.n_atoms == n_atoms
+    assert elapsed < 5.0
+

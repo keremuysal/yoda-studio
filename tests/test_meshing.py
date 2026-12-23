@@ -139,3 +139,84 @@ def test_large_structure_spacefill_is_fast_enough():
     t = time.time()
     res = build_mesh(atoms, [], range(len(atoms)), MeshParams(rep=REP_SPACEFILL))
     assert res is not None and time.time() - t < 15
+
+
+def test_coulomb_esp_skipped_for_non_esp_color_modes(system, monkeypatch):
+    """Regression (QW-2): Coulomb ESP must not be computed unless color_mode == COL_ESP."""
+    import yoda_core.meshing as meshing_mod
+    from yoda_core.meshing import COL_ESP
+
+    calls = []
+    real_esp = meshing_mod.compute_coulomb_potential
+
+    def spy_esp(*args, **kwargs):
+        calls.append((args, kwargs))
+        return real_esp(*args, **kwargs)
+
+    monkeypatch.setattr(meshing_mod, "compute_coulomb_potential", spy_esp)
+    atoms, bonds = system
+    active = list(range(len(atoms)))
+
+    # Surface with non-ESP color mode must NOT trigger ESP calculation
+    res_cpk = build_mesh(atoms, bonds, active, MeshParams(rep=REP_SURFACE, color_mode=COL_CPK, smooth_iters=0))
+    assert res_cpk is not None
+    assert len(calls) == 0
+    assert 'ESP' not in res_cpk.poly.point_data
+
+    # Cartoon with non-ESP color mode must NOT trigger ESP calculation
+    res_cartoon = build_mesh(atoms, bonds, active, MeshParams(rep=REP_CARTOON, color_mode=COL_CHAIN))
+    assert res_cartoon is not None
+    assert len(calls) == 0
+    assert 'ESP' not in res_cartoon.poly.point_data
+
+    # Surface with COL_ESP MUST compute ESP and attach point data
+    res_esp = build_mesh(atoms, bonds, active, MeshParams(rep=REP_SURFACE, color_mode=COL_ESP, smooth_iters=0))
+    assert res_esp is not None
+    assert len(calls) == 1
+    assert 'ESP' in res_esp.poly.point_data
+    assert res_esp.tmesh.visual.vertex_colors.shape == (len(res_esp.tmesh.vertices), 4)
+
+
+def test_trimesh_conversion_deferred_until_export_or_taubin(system, monkeypatch):
+    """Regression (QW-2): polydata_to_trimesh must only run when Taubin smoothing or lazy tmesh export needs it."""
+    import yoda_core.meshing as meshing_mod
+
+    calls = []
+    real_conv = meshing_mod.polydata_to_trimesh
+
+    def spy_conv(*args, **kwargs):
+        calls.append(1)
+        return real_conv(*args, **kwargs)
+
+    monkeypatch.setattr(meshing_mod, "polydata_to_trimesh", spy_conv)
+    atoms, bonds = system
+    active = list(range(len(atoms)))
+
+    # Non-surface rep: no trimesh conversion during build_mesh
+    res_sf = build_mesh(atoms, bonds, active, MeshParams(rep=REP_SPACEFILL, color_mode=COL_CPK))
+    assert res_sf is not None and res_sf.n_faces > 0
+    assert len(calls) == 0
+    assert res_sf._tmesh is None
+
+    # Accessing .tmesh (for export) triggers conversion once and caches it
+    tm1 = res_sf.tmesh
+    tm2 = res_sf.tmesh
+    assert tm1 is tm2
+    assert len(calls) == 1
+    assert len(tm1.vertices) == res_sf.poly.n_points
+
+    # Surface with smooth_iters=0: no trimesh conversion during build_mesh
+    calls.clear()
+    res_surf_raw = build_mesh(atoms, bonds, active, MeshParams(rep=REP_SURFACE, color_mode=COL_CPK, smooth_iters=0))
+    assert res_surf_raw is not None and res_surf_raw.n_faces > 0
+    assert len(calls) == 0
+    assert res_surf_raw._tmesh is None
+
+    # Surface with smooth_iters > 0 (Taubin required): converts during build_mesh and caches for export
+    calls.clear()
+    res_surf_smooth = build_mesh(atoms, bonds, active, MeshParams(rep=REP_SURFACE, color_mode=COL_CPK, smooth_iters=2))
+    assert res_surf_smooth is not None and res_surf_smooth.n_faces > 0
+    assert len(calls) == 1
+    assert res_surf_smooth._tmesh is not None
+    _ = res_surf_smooth.tmesh
+    assert len(calls) == 1

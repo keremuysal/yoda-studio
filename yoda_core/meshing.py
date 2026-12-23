@@ -14,9 +14,11 @@ import trimesh
 from scipy.spatial import cKDTree
 
 from .constants import CHAIN_COLORS, ELEMENTS, PLDDT_BINS
+from .electrostatics import assign_charges, compute_coulomb_potential, esp_to_rgb
+from .sasa import sasa_atom_colors
 
 REP_CARTOON, REP_BALLSTICK, REP_SPACEFILL, REP_SURFACE, REP_WIRE = range(5)
-COL_CPK, COL_RAINBOW, COL_CHAIN, COL_EMERALD, COL_BFACTOR, COL_PLDDT = range(6)
+COL_CPK, COL_RAINBOW, COL_CHAIN, COL_EMERALD, COL_BFACTOR, COL_PLDDT, COL_ESP, COL_SASA = range(8)
 
 # Tube radii (Angstrom, before the thickness multiplier) per secondary structure
 TUBE_RADIUS = {'C': 0.28, 'H': 0.62, 'E': 0.52, 'N': 0.45}
@@ -35,9 +37,21 @@ class MeshParams:
 @dataclass
 class MeshResult:
     poly: pv.PolyData            # for display; has uint8 point array 'RGB'
-    tmesh: trimesh.Trimesh       # for export (vertex colours included)
     centroid: np.ndarray         # model was translated by -centroid
     n_faces: int
+    _tmesh: trimesh.Trimesh | None = field(default=None, repr=False)
+
+    @property
+    def tmesh(self) -> trimesh.Trimesh:
+        """Lazily build and cache ``trimesh.Trimesh`` on first access (export/inspection)."""
+        if self._tmesh is None:
+            rgb = np.asarray(self.poly['RGB']) if 'RGB' in self.poly.point_data else None
+            self._tmesh = polydata_to_trimesh(self.poly, rgb)
+        return self._tmesh
+
+    @tmesh.setter
+    def tmesh(self, value: trimesh.Trimesh | None) -> None:
+        self._tmesh = value
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +108,10 @@ def base_colors(all_atoms, mode):
                     out[k] = col
                     break
         return out
+    if mode == COL_ESP:
+        return np.tile((1.0, 1.0, 1.0), (n, 1))
+    if mode == COL_SASA:
+        return sasa_atom_colors(all_atoms)
     # B-factor: blue (rigid / low B) -> red (mobile / high B), robust 2..98 % range
     lo, hi = np.percentile(b, [2, 98]) if n else (0.0, 1.0)
     if hi - lo < 1e-6:
@@ -285,12 +303,12 @@ def surface_mesh(coords, radii, colors, thickness, probe=0.0):
 # ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
-def build_mesh(atoms, bonds, active, params: MeshParams) -> MeshResult | None:
+def build_mesh(atoms, bonds, active, params: MeshParams, centroid: np.ndarray | None = None) -> MeshResult | None:
     """Build the display / export mesh.
 
     ``atoms``  : full atom list, ``bonds``: list of (i, j) over ``atoms``,
     ``active`` : indices of atoms to draw (component filter / selection filter).
-    The model is centred on the centroid of the active atoms.
+    The model is centred on the centroid of the active atoms (or fixed centroid).
     """
     active = list(active)
     if not active:
@@ -303,7 +321,10 @@ def build_mesh(atoms, bonds, active, params: MeshParams) -> MeshResult | None:
             cols_all[i] = c
 
     coords_all = np.array([[a['x'], a['y'], a['z']] for a in atoms], float)
-    centroid = coords_all[active].mean(axis=0)
+    if centroid is None:
+        centroid = coords_all[active].mean(axis=0)
+    else:
+        centroid = np.asarray(centroid, float)
     xyz = coords_all - centroid
     act = np.array(active)
     active_set = set(active)
@@ -370,16 +391,36 @@ def build_mesh(atoms, bonds, active, params: MeshParams) -> MeshResult | None:
         merged['RGB'] = np.full((merged.n_points, 3), 200, np.uint8)
     rgb = np.asarray(merged['RGB'])
 
-    tmesh = polydata_to_trimesh(merged, rgb)
-    if params.rep == REP_SURFACE and params.smooth_iters > 0 and len(tmesh.vertices):
-        try:
-            trimesh.smoothing.filter_taubin(tmesh, iterations=params.smooth_iters)
-            merged = merged.copy()
-            merged.points = np.asarray(tmesh.vertices)
-        except Exception:
-            pass
+    tmesh: trimesh.Trimesh | None = None
+    if params.rep == REP_SURFACE and params.smooth_iters > 0 and merged.n_points > 0:
+        tmesh = polydata_to_trimesh(merged, rgb)
+        if len(tmesh.vertices):
+            try:
+                trimesh.smoothing.filter_taubin(tmesh, iterations=params.smooth_iters)
+                merged = merged.copy()
+                merged.points = np.asarray(tmesh.vertices)
+            except Exception:
+                pass
     try:
         merged.compute_normals(cell_normals=False, point_normals=True, inplace=True, auto_orient_normals=True)
     except Exception:
         pass
-    return MeshResult(poly=merged, tmesh=tmesh, centroid=centroid, n_faces=len(tmesh.faces))
+
+    if params.color_mode == COL_ESP:
+        charges = assign_charges(atoms)
+        esp = compute_coulomb_potential(
+            np.asarray(merged.points),
+            xyz[act],
+            charges[act],
+            dielectric=78.5,
+            cutoff=15.0,
+            clamp=(-10.0, 10.0),
+        )
+        merged.point_data['ESP'] = esp
+        rgb_esp = esp_to_rgb(esp)
+        merged.point_data['RGB'] = rgb_esp
+        if tmesh is not None and len(tmesh.vertices) == len(rgb_esp):
+            tmesh.visual.vertex_colors = np.hstack([rgb_esp, np.full((len(rgb_esp), 1), 255, np.uint8)])
+
+    n_faces = len(tmesh.faces) if tmesh is not None else int(merged.n_cells)
+    return MeshResult(poly=merged, centroid=centroid, n_faces=n_faces, _tmesh=tmesh)

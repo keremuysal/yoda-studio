@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QTabBar, QFrame, QTableWidget, QTableWidgetItem, QHeaderView,
     QAbstractItemView
 )
-from PySide6.QtGui import QPixmap, QIcon, QImage, QPainter, QColor, QBrush, QAction
-from PySide6.QtCore import Qt, QTimer, QThread, Signal, QByteArray
+from PySide6.QtGui import QPixmap, QIcon, QImage, QPainter, QColor, QBrush, QAction, QKeySequence
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QByteArray, QEvent
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
 import pyvista as pv
@@ -178,13 +178,16 @@ TRANSLATIONS = {
         'lbl_ruler_mode': "Mode:",
         'ruler_mode_dist': "Distance (2 Atoms)",
         'ruler_mode_angle': "Bond Angle (3 Atoms)",
+        'ruler_mode_dihedral': "Dihedral / Torsion (4 Atoms)",
         'btn_ruler_apply': "Measure Atom Indices",
         'btn_ruler_clear': "Clear Ruler",
         'lbl_ruler_atom1': "Atom 1: {atom}",
         'lbl_ruler_atom2': "Atom 2: {atom}",
         'lbl_ruler_atom3': "Atom 3: {atom}",
+        'lbl_ruler_atom4': "Atom 4: {atom}",
         'lbl_ruler_result_dist': "Distance: {dist:.3f} Å",
         'lbl_ruler_result_angle': "Angle: {angle:.2f}° (Leg 1: {d1:.2f} Å, Leg 2: {d2:.2f} Å)",
+        'lbl_ruler_result_dihedral': "Dihedral: {dihedral:.2f}° (d12: {d1:.2f} Å, d23: {d2:.2f} Å, d34: {d3:.2f} Å)",
         'lbl_ruler_empty': "Click 3D atoms or enter indices below",
         'grp_docking': "8. Molecular Docking (Pose Viewer)",
         'btn_load_pdbqt': "📂 Open .pdbqt Pose File",
@@ -441,13 +444,16 @@ TRANSLATIONS = {
         'lbl_ruler_mode': "Mod:",
         'ruler_mode_dist': "Mesafe (2 Atom)",
         'ruler_mode_angle': "Bağ Açısı (3 Atom)",
+        'ruler_mode_dihedral': "Dihedral / Torsiyon (4 Atom)",
         'btn_ruler_apply': "Atom İndekslerini Ölç",
         'btn_ruler_clear': "Cetveli Temizle",
         'lbl_ruler_atom1': "Atom 1: {atom}",
         'lbl_ruler_atom2': "Atom 2: {atom}",
         'lbl_ruler_atom3': "Atom 3: {atom}",
+        'lbl_ruler_atom4': "Atom 4: {atom}",
         'lbl_ruler_result_dist': "Mesafe: {dist:.3f} Å",
         'lbl_ruler_result_angle': "Açı: {angle:.2f}° (Kol 1: {d1:.2f} Å, Kol 2: {d2:.2f} Å)",
+        'lbl_ruler_result_dihedral': "Dihedral: {dihedral:.2f}° (d12: {d1:.2f} Å, d23: {d2:.2f} Å, d34: {d3:.2f} Å)",
         'lbl_ruler_empty': "3B sahnede atomlara tıklayın veya indeks girin",
         'grp_docking': "8. Moleküler Yerleştirme (Docking)",
         'btn_load_pdbqt': "📂 .pdbqt Pose Dosyası Aç",
@@ -950,14 +956,42 @@ class BaseAppWindow(QMainWindow):
         self.act_exit = self.menu_file.addAction("")
         self.act_exit.triggered.connect(self.close)
 
+        self.menu_lang = menubar.addMenu("")
+        self.act_lang_en = QAction("English (EN)", self)
+        self.act_lang_en.setCheckable(True)
+        self.act_lang_en.triggered.connect(lambda: self.set_language('en'))
+        self.menu_lang.addAction(self.act_lang_en)
+        self.act_lang_tr = QAction("Türkçe (TR)", self)
+        self.act_lang_tr.setCheckable(True)
+        self.act_lang_tr.triggered.connect(lambda: self.set_language('tr'))
+        self.menu_lang.addAction(self.act_lang_tr)
+
         self.menu_help = menubar.addMenu("")
         self.act_about = self.menu_help.addAction("")
         self.act_about.triggered.connect(self.show_about_dialog)
+
+    def set_language(self, lang: str):
+        if lang not in TRANSLATIONS:
+            return
+        self.lang = lang
+        if self.home_window is not None and hasattr(self.home_window, 'combo_lang'):
+            self.home_window.lang = lang
+            self.home_window.combo_lang.blockSignals(True)
+            self.home_window.combo_lang.setCurrentIndex(0 if lang == 'en' else 1)
+            self.home_window.combo_lang.blockSignals(False)
+            self.home_window.update_language()
+        if hasattr(self, 'update_language'):
+            self.update_language()
+        else:
+            self.update_base_language()
 
     def update_base_language(self):
         self.menu_file.setTitle(self.t('menu_file'))
         self.act_home.setText(self.t('menu_home'))
         self.act_exit.setText(self.t('menu_exit'))
+        self.menu_lang.setTitle("🌐 Language" if self.lang == 'en' else "🌐 Dil")
+        self.act_lang_en.setChecked(self.lang == 'en')
+        self.act_lang_tr.setChecked(self.lang == 'tr')
         self.menu_help.setTitle(self.t('menu_help'))
         self.act_about.setText(self.t('menu_about'))
 
@@ -3016,8 +3050,14 @@ class TrajectoryPlayerBar(QWidget):
 # Modül: 3B Molekül Görüntüleyici
 # =====================================================================
 class ViewerWindow(BaseAppWindow):
+    SUPPORTED_DROP_EXTS = ('.pdb', '.cif', '.mmcif', '.ent', '.pdbqt')
+
     def setup_menus(self):
         super().setup_menus()
+        self.act_open = QAction(self)
+        self.act_open.setShortcut(QKeySequence.Open)
+        self.act_open.triggered.connect(self.open_file_dialog)
+        self.menu_file.insertAction(self.act_home, self.act_open)
         self.act_smiles = QAction(self)
         self.act_smiles.triggered.connect(self.open_smiles_dialog)
         self.menu_file.insertAction(self.act_exit, self.act_smiles)
@@ -3027,6 +3067,7 @@ class ViewerWindow(BaseAppWindow):
 
     def __init__(self, home_window=None, lang='tr'):
         super().__init__(home_window, lang)
+        self.setAcceptDrops(True)
         self.atoms, self.bonds = [], []
         self.current_mesh_result, self.current_mesh, self.last_load_info = None, None, None
         self.is_dark_bg = True
@@ -3352,7 +3393,8 @@ class ViewerWindow(BaseAppWindow):
         self.lbl_ruler_atom1 = QLabel()
         self.lbl_ruler_atom2 = QLabel()
         self.lbl_ruler_atom3 = QLabel()
-        for albl in (self.lbl_ruler_atom1, self.lbl_ruler_atom2, self.lbl_ruler_atom3):
+        self.lbl_ruler_atom4 = QLabel()
+        for albl in (self.lbl_ruler_atom1, self.lbl_ruler_atom2, self.lbl_ruler_atom3, self.lbl_ruler_atom4):
             albl.setStyleSheet("color: #cbd5e1; font-size: 11px;")
             lay_ruler.addWidget(albl)
 
@@ -3365,7 +3407,8 @@ class ViewerWindow(BaseAppWindow):
         self.spin_ruler_a1 = QSpinBox()
         self.spin_ruler_a2 = QSpinBox()
         self.spin_ruler_a3 = QSpinBox()
-        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+        self.spin_ruler_a4 = QSpinBox()
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3, self.spin_ruler_a4):
             sp.setRange(0, 999999)
             row_rspins.addWidget(sp)
         lay_ruler.addLayout(row_rspins)
@@ -3464,6 +3507,7 @@ class ViewerWindow(BaseAppWindow):
         except Exception:
             pass
         right_layout.addWidget(self.plotter.interactor, 1)
+        self.plotter.interactor.installEventFilter(self)
 
         self.player_bar = TrajectoryPlayerBar(self, right_panel)
         self.slider_scrubber = self.player_bar.slider_scrubber
@@ -3483,6 +3527,93 @@ class ViewerWindow(BaseAppWindow):
 
         splitter.addWidget(right_panel)
         splitter.setSizes([450, 930])
+
+    def _is_text_input_focused(self) -> bool:
+        fw = QApplication.focusWidget()
+        if fw is None:
+            return False
+        if isinstance(fw, (QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox)):
+            return True
+        if isinstance(fw, QComboBox) and fw.isEditable():
+            return True
+        return False
+
+    def _handle_shortcut_key(self, event) -> bool:
+        if self._is_text_input_focused():
+            return False
+        if event.modifiers() != Qt.NoModifier:
+            return False
+        key = event.key()
+        if key == Qt.Key_Space:
+            if self.trajectory is not None and self.trajectory.n_frames > 1:
+                self.toggle_traj_play()
+            return True
+        if key == Qt.Key_Left:
+            if self.trajectory is not None and self.trajectory.n_frames > 1:
+                self.on_traj_prev_frame()
+            return True
+        if key == Qt.Key_Right:
+            if self.trajectory is not None and self.trajectory.n_frames > 1:
+                self.on_traj_next_frame()
+            return True
+        if key == Qt.Key_R:
+            self.plotter.reset_camera()
+            self.plotter.render()
+            return True
+        if key == Qt.Key_Escape:
+            self.clear_selection()
+            self.clear_ruler()
+            return True
+        return False
+
+    def keyPressEvent(self, event):
+        if self._handle_shortcut_key(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def eventFilter(self, watched, event):
+        if (
+            hasattr(self, 'plotter')
+            and watched is self.plotter.interactor
+            and event.type() == QEvent.KeyPress
+        ):
+            if self._handle_shortcut_key(event):
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and url.toLocalFile().lower().endswith(self.SUPPORTED_DROP_EXTS):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dropEvent(self, event):
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            path = url.toLocalFile()
+            if not path.lower().endswith(self.SUPPORTED_DROP_EXTS):
+                continue
+            event.acceptProposedAction()
+            if path.lower().endswith('.pdbqt'):
+                self.load_pdbqt_file(path)
+            else:
+                try:
+                    with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                        text = f.read()
+                except OSError as e:
+                    QMessageBox.critical(self, self.t('dlg_error'), str(e))
+                    return
+                self.load_pdb_text(text, os.path.basename(path), filename_hint=os.path.basename(path))
+            return
+        event.ignore()
 
     def _on_control_rebuild(self, *_):
         if not self._in_preset:
@@ -3556,6 +3687,8 @@ class ViewerWindow(BaseAppWindow):
 
     def update_language(self):
         self.update_base_language()
+        if hasattr(self, 'act_open'):
+            self.act_open.setText(self.t('btn_file'))
         if hasattr(self, 'act_smiles'):
             self.act_smiles.setText(self.t('menu_add_smiles'))
         if hasattr(self, 'act_morph'):
@@ -3644,7 +3777,11 @@ class ViewerWindow(BaseAppWindow):
         rmode_idx = self.combo_ruler_mode.currentIndex()
         self.combo_ruler_mode.blockSignals(True)
         self.combo_ruler_mode.clear()
-        self.combo_ruler_mode.addItems([self.t('ruler_mode_dist'), self.t('ruler_mode_angle')])
+        self.combo_ruler_mode.addItems([
+            self.t('ruler_mode_dist'),
+            self.t('ruler_mode_angle'),
+            self.t('ruler_mode_dihedral'),
+        ])
         self.combo_ruler_mode.setCurrentIndex(max(0, rmode_idx))
         self.combo_ruler_mode.blockSignals(False)
         self.btn_ruler_apply.setText(self.t('btn_ruler_apply'))
@@ -4024,7 +4161,7 @@ class ViewerWindow(BaseAppWindow):
 
         self.clear_ruler()
         max_idx = max(0, len(self.atoms) - 1)
-        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3, self.spin_ruler_a4):
             sp.setRange(0, max_idx)
 
         self.clear_selection()
@@ -4343,7 +4480,7 @@ class ViewerWindow(BaseAppWindow):
 
         self.clear_ruler()
         max_idx = max(0, len(self.atoms) - 1)
-        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3, self.spin_ruler_a4):
             sp.setRange(0, max_idx)
 
         self.clear_selection()
@@ -4402,7 +4539,7 @@ class ViewerWindow(BaseAppWindow):
         self.bonds = PDBParser.find_bonds(self.atoms)
         self.clear_ruler()
         max_idx = max(0, len(self.atoms) - 1)
-        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3):
+        for sp in (self.spin_ruler_a1, self.spin_ruler_a2, self.spin_ruler_a3, self.spin_ruler_a4):
             sp.setRange(0, max_idx)
         self.clear_selection()
         self.update_sel_values()
@@ -4748,12 +4885,19 @@ class ViewerWindow(BaseAppWindow):
         self.update_ruler_display()
         self.plotter.render()
 
+    def _ruler_max_atoms(self) -> int:
+        mode = self.combo_ruler_mode.currentIndex()
+        return 2 if mode == 0 else (3 if mode == 1 else 4)
+
     def on_ruler_mode_changed(self, *_):
         mode = self.combo_ruler_mode.currentIndex()
-        self.lbl_ruler_atom3.setVisible(mode == 1)
-        self.spin_ruler_a3.setVisible(mode == 1)
-        if mode == 0 and len(self.ruler_selected_atoms) > 2:
-            self.ruler_selected_atoms = self.ruler_selected_atoms[:2]
+        self.lbl_ruler_atom3.setVisible(mode >= 1)
+        self.spin_ruler_a3.setVisible(mode >= 1)
+        self.lbl_ruler_atom4.setVisible(mode == 2)
+        self.spin_ruler_a4.setVisible(mode == 2)
+        max_atoms = self._ruler_max_atoms()
+        if len(self.ruler_selected_atoms) > max_atoms:
+            self.ruler_selected_atoms = self.ruler_selected_atoms[:max_atoms]
         self.update_ruler_display()
         self.render_ruler()
 
@@ -4797,8 +4941,7 @@ class ViewerWindow(BaseAppWindow):
     def add_ruler_atom(self, atom_idx: int):
         if not self.atoms or not (0 <= atom_idx < len(self.atoms)):
             return
-        mode = self.combo_ruler_mode.currentIndex()
-        max_atoms = 2 if mode == 0 else 3
+        max_atoms = self._ruler_max_atoms()
         if len(self.ruler_selected_atoms) >= max_atoms:
             self.ruler_selected_atoms = [atom_idx]
         else:
@@ -4809,8 +4952,7 @@ class ViewerWindow(BaseAppWindow):
     def set_ruler_atoms(self, indices):
         if not self.atoms:
             return
-        mode = self.combo_ruler_mode.currentIndex()
-        max_atoms = 2 if mode == 0 else 3
+        max_atoms = self._ruler_max_atoms()
         valid = [i for i in indices if 0 <= i < len(self.atoms)]
         self.ruler_selected_atoms = valid[:max_atoms]
         self.update_ruler_display()
@@ -4822,8 +4964,15 @@ class ViewerWindow(BaseAppWindow):
         mode = self.combo_ruler_mode.currentIndex()
         if mode == 0:
             indices = [self.spin_ruler_a1.value(), self.spin_ruler_a2.value()]
-        else:
+        elif mode == 1:
             indices = [self.spin_ruler_a1.value(), self.spin_ruler_a2.value(), self.spin_ruler_a3.value()]
+        else:
+            indices = [
+                self.spin_ruler_a1.value(),
+                self.spin_ruler_a2.value(),
+                self.spin_ruler_a3.value(),
+                self.spin_ruler_a4.value(),
+            ]
         self.set_ruler_atoms(indices)
 
     def update_ruler_display(self):
@@ -4839,12 +4988,16 @@ class ViewerWindow(BaseAppWindow):
         a1_text = _atom_desc(self.ruler_selected_atoms[0]) if n > 0 else "-"
         a2_text = _atom_desc(self.ruler_selected_atoms[1]) if n > 1 else "-"
         a3_text = _atom_desc(self.ruler_selected_atoms[2]) if n > 2 else "-"
+        a4_text = _atom_desc(self.ruler_selected_atoms[3]) if n > 3 else "-"
 
         self.lbl_ruler_atom1.setText(self.t('lbl_ruler_atom1', atom=a1_text))
         self.lbl_ruler_atom2.setText(self.t('lbl_ruler_atom2', atom=a2_text))
         self.lbl_ruler_atom3.setText(self.t('lbl_ruler_atom3', atom=a3_text))
-        self.lbl_ruler_atom3.setVisible(mode == 1)
-        self.spin_ruler_a3.setVisible(mode == 1)
+        self.lbl_ruler_atom4.setText(self.t('lbl_ruler_atom4', atom=a4_text))
+        self.lbl_ruler_atom3.setVisible(mode >= 1)
+        self.spin_ruler_a3.setVisible(mode >= 1)
+        self.lbl_ruler_atom4.setVisible(mode == 2)
+        self.spin_ruler_a4.setVisible(mode == 2)
 
         if n > 0 and self.ruler_selected_atoms[0] <= self.spin_ruler_a1.maximum():
             self.spin_ruler_a1.setValue(self.ruler_selected_atoms[0])
@@ -4852,6 +5005,8 @@ class ViewerWindow(BaseAppWindow):
             self.spin_ruler_a2.setValue(self.ruler_selected_atoms[1])
         if n > 2 and self.ruler_selected_atoms[2] <= self.spin_ruler_a3.maximum():
             self.spin_ruler_a3.setValue(self.ruler_selected_atoms[2])
+        if n > 3 and self.ruler_selected_atoms[3] <= self.spin_ruler_a4.maximum():
+            self.spin_ruler_a4.setValue(self.ruler_selected_atoms[3])
 
         if mode == 0:
             if n == 2:
@@ -4862,7 +5017,7 @@ class ViewerWindow(BaseAppWindow):
                 self.lbl_ruler_result.setText(self.t('lbl_ruler_result_dist', dist=dist))
             else:
                 self.lbl_ruler_result.setText(self.t('lbl_ruler_empty'))
-        else:
+        elif mode == 1:
             if n == 3:
                 idx1, idx2, idx3 = self.ruler_selected_atoms[0], self.ruler_selected_atoms[1], self.ruler_selected_atoms[2]
                 p1 = np.array([self.atoms[idx1]['x'], self.atoms[idx1]['y'], self.atoms[idx1]['z']], float)
@@ -4872,6 +5027,22 @@ class ViewerWindow(BaseAppWindow):
                 d1 = compute_distance(p1, p2)
                 d2 = compute_distance(p2, p3)
                 self.lbl_ruler_result.setText(self.t('lbl_ruler_result_angle', angle=ang, d1=d1, d2=d2))
+            else:
+                self.lbl_ruler_result.setText(self.t('lbl_ruler_empty'))
+        else:
+            if n == 4:
+                idx1, idx2, idx3, idx4 = self.ruler_selected_atoms[:4]
+                p1 = np.array([self.atoms[idx1]['x'], self.atoms[idx1]['y'], self.atoms[idx1]['z']], float)
+                p2 = np.array([self.atoms[idx2]['x'], self.atoms[idx2]['y'], self.atoms[idx2]['z']], float)
+                p3 = np.array([self.atoms[idx3]['x'], self.atoms[idx3]['y'], self.atoms[idx3]['z']], float)
+                p4 = np.array([self.atoms[idx4]['x'], self.atoms[idx4]['y'], self.atoms[idx4]['z']], float)
+                dih = compute_dihedral(p1, p2, p3, p4)
+                d1 = compute_distance(p1, p2)
+                d2 = compute_distance(p2, p3)
+                d3 = compute_distance(p3, p4)
+                self.lbl_ruler_result.setText(
+                    self.t('lbl_ruler_result_dihedral', dihedral=dih, d1=d1, d2=d2, d3=d3)
+                )
             else:
                 self.lbl_ruler_result.setText(self.t('lbl_ruler_empty'))
 
@@ -4898,10 +5069,10 @@ class ViewerWindow(BaseAppWindow):
         self.ruler_actors.append(act1)
 
         if len(pts) >= 2:
-            if len(pts) == 2:
-                lines = np.array([2, 0, 1])
-            else:
-                lines = np.array([2, 0, 1, 2, 1, 2])
+            segs = []
+            for k in range(len(pts) - 1):
+                segs.extend([2, k, k + 1])
+            lines = np.array(segs)
             line_poly = pv.PolyData(pts, lines=lines)
             tube_mesh = line_poly.tube(radius=0.22 * thk, n_sides=8)
             act2 = self.plotter.add_mesh(tube_mesh, color='#38bdf8', lighting=False)

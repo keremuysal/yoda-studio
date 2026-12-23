@@ -9,16 +9,7 @@ datas = [
     ('yoda.png', '.'),
     ('yoda.ico', '.'),
 ]
-
-try:
-    datas += collect_data_files('pyvista')
-except Exception:
-    pass
-
-try:
-    datas += collect_data_files('matplotlib')
-except Exception:
-    pass
+datas += collect_data_files('pyvista')
 
 hiddenimports = [
     'vtkmodules.all',
@@ -26,20 +17,18 @@ hiddenimports = [
     'vtkmodules.util.numpy_support',
     'scipy.spatial.transform.rotation',
     'scipy.spatial.ckdtree',
+    'scipy.optimize',
+    'scipy.sparse.csgraph',
     'trimesh',
     'pyvista',
     'pyvistaqt',
-    'matplotlib',
-    'matplotlib.colors',
-    'matplotlib.cm',
-    'PIL',
+    'PIL.Image',
     'requests',
+    'PySide6.QtOpenGLWidgets',
+    'PySide6.QtSvg',
+    'PySide6.QtSvgWidgets',
 ]
-
-try:
-    hiddenimports += collect_submodules('yoda_core')
-except Exception:
-    pass
+hiddenimports += collect_submodules('yoda_core')
 
 a = Analysis(
     ['app.py'],
@@ -50,7 +39,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter'],
+    excludes=['tkinter', 'matplotlib'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -68,7 +57,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -84,7 +73,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='YodaStudio',
 )

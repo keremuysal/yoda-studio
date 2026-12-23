@@ -8,14 +8,6 @@ import app
 from tests.helpers import ca_pdb, helix_ca, atom_line
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    inst = QApplication.instance()
-    if inst is None:
-        inst = QApplication(sys.argv)
-    return inst
-
-
 def test_home_window_and_mnemonic_escaping(qapp):
     hw = app.HomeWindow()
     for lang_idx in (0, 1):
@@ -249,6 +241,132 @@ def test_qw2_viewer_defers_trimesh_until_export(qapp, monkeypatch, tmp_path):
         v.export_mesh("stl")
         assert len(conv_calls) == 1
         assert (tmp_path / "exported.stl").exists()
+    finally:
+        v.go_home()
+        hw.close()
+
+
+def test_qw7_shortcuts_do_not_swallow_text_input_and_handle_viewer_actions(qapp, monkeypatch):
+    """Regression (QW-7): Shortcuts (Space, Left/Right, R, Esc) work on viewer but never swallow QLineEdit input."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtTest import QTest
+
+    hw = app.HomeWindow()
+    hw.open_viewer()
+    v = hw.viewer
+    try:
+        pdb_2m = (
+            "MODEL        1\n" + ca_pdb(helix_ca(8), chain="A") + "ENDMDL\n"
+            + "MODEL        2\n" + ca_pdb(helix_ca(8, phase=0.4), chain="A") + "ENDMDL\n"
+        )
+        v.load_pdb_text(pdb_2m, "2MOD")
+        v.show()
+        qapp.processEvents()
+
+        # Focus inside QLineEdit (txt_pdb): typing 'r' and ' ' must go to text input, NOT trigger camera reset/play
+        reset_calls = []
+        monkeypatch.setattr(v.plotter, "reset_camera", lambda *a, **k: reset_calls.append(1))
+        v.txt_pdb.clear()
+        v.txt_pdb.setFocus()
+        qapp.processEvents()
+        assert v._is_text_input_focused() is True
+
+        QTest.keyClick(v.txt_pdb, Qt.Key_R)
+        QTest.keyClick(v.txt_pdb, Qt.Key_Space)
+        assert v.txt_pdb.text() == "r "
+        assert len(reset_calls) == 0
+        assert not v.traj_timer.isActive()
+
+        # Move focus off text inputs -> shortcuts now fire cleanly
+        v.txt_pdb.clearFocus()
+        v.setFocus()
+        qapp.processEvents()
+        assert v._is_text_input_focused() is False
+
+        v.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Right, Qt.NoModifier))
+        assert v.current_frame == 1
+        v.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Left, Qt.NoModifier))
+        assert v.current_frame == 0
+        v.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_R, Qt.NoModifier))
+        assert len(reset_calls) == 1
+
+        # Esc clears selection and ruler
+        v.selected_indices = {0, 1}
+        v.set_ruler_atoms([0, 1])
+        v.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        assert len(v.selected_indices) == 0
+        assert len(v.ruler_selected_atoms) == 0
+
+        # Ctrl+O action exists with StandardKey Open
+        assert hasattr(v, "act_open") and not v.act_open.shortcut().isEmpty()
+    finally:
+        v.go_home()
+        hw.close()
+
+
+def test_qw7_in_window_language_switcher_and_drag_drop(qapp, tmp_path):
+    """Regression (QW-7): BaseAppWindow language menu switches EN/TR and ViewerWindow accepts dropped PDB files."""
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+    hw = app.HomeWindow()
+    hw.open_viewer()
+    v = hw.viewer
+    try:
+        # In-window language switching
+        v.set_language("en")
+        assert v.lang == "en" and v.act_lang_en.isChecked() and not v.act_lang_tr.isChecked()
+        v.set_language("tr")
+        assert v.lang == "tr" and v.act_lang_tr.isChecked() and not v.act_lang_en.isChecked()
+
+        # Drag-and-drop PDB loading
+        pdb_path = tmp_path / "dropped.pdb"
+        pdb_path.write_text(ca_pdb(helix_ca(6), chain="A"), encoding="utf-8")
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(pdb_path))])
+
+        drag_ev = QDragEnterEvent(QPointF(10, 10).toPoint(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        v.dragEnterEvent(drag_ev)
+        assert drag_ev.isAccepted()
+
+        drop_ev = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        v.dropEvent(drop_ev)
+        assert drop_ev.isAccepted()
+        assert len(v.atoms) == 6
+    finally:
+        v.go_home()
+        hw.close()
+
+
+def test_qw7_four_atom_dihedral_ruler_and_clean_reset(qapp):
+    """Regression (QW-7): 4-atom dihedral ruler computes torsion angle accurately and resets cleanly on 5th pick."""
+    hw = app.HomeWindow()
+    hw.open_viewer()
+    v = hw.viewer
+    try:
+        # 4 atoms with exact +90 degree dihedral: (1,0,0)-(0,0,0)-(0,1,0)-(0,1,1)
+        pdb_txt = "\n".join([
+            atom_line(1, "C1", "LIG", "A", 1, 1.0, 0.0, 0.0, elem="C", het=True),
+            atom_line(2, "C2", "LIG", "A", 1, 0.0, 0.0, 0.0, elem="C", het=True),
+            atom_line(3, "C3", "LIG", "A", 1, 0.0, 1.0, 0.0, elem="C", het=True),
+            atom_line(4, "C4", "LIG", "A", 1, 0.0, 1.0, 1.0, elem="C", het=True),
+        ]) + "\n"
+        v.load_pdb_text(pdb_txt, "DIH4")
+        assert v.combo_ruler_mode.count() == 3
+
+        v.combo_ruler_mode.setCurrentIndex(2)  # Dihedral (4 Atoms)
+        for idx in (0, 1, 2, 3):
+            v.add_ruler_atom(idx)
+
+        assert v.ruler_selected_atoms == [0, 1, 2, 3]
+        assert "90.00°" in v.lbl_ruler_result.text()
+        assert len(v.ruler_actors) == 2  # spheres + 3-segment tube
+
+        # 5th atom pick starts a fresh measurement cleanly without stale points
+        v.add_ruler_atom(2)
+        assert v.ruler_selected_atoms == [2]
+        assert len(v.ruler_actors) == 1  # only the single new sphere, no stale segments
     finally:
         v.go_home()
         hw.close()

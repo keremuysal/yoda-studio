@@ -2,7 +2,7 @@
 
 **Yoda Studio**; protein ve nükleik asit (DNA/RNA) yapılarını 3B görselleştiren, ikili ve çoklu dizi hizalaması yapan, iteratif Kabsch algoritmasıyla 3B yapısal çakıştırma (RMSD & TM-Score) hesaplayan ve NCBI BLAST sorguları gerçekleştiren PySide6 & PyVista tabanlı bilimsel masaüstü yazılımıdır.
 
-Detaylı teknik analiz, kök neden incelemeleri ve mimari dokümantasyon için [`ANALYSIS_REPORT.md`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/ANALYSIS_REPORT.md) dosyasına bakabilirsiniz.
+Detaylı teknik analiz, kök neden incelemeleri ve mimari dokümantasyon için [`ANALYSIS_REPORT.md`](ANALYSIS_REPORT.md) dosyasına bakabilirsiniz.
 
 ## Öne Çıkan Özellikler
 

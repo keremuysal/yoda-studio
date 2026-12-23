@@ -18,14 +18,6 @@ from yoda_core.smiles_builder import (
 )
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    inst = QApplication.instance()
-    if inst is None:
-        inst = QApplication(sys.argv)
-    return inst
-
-
 def test_smiles_builder_has_zero_qt_imports():
     """Verify yoda_core/smiles_builder.py has zero dependencies on PySide6 or PyQt."""
     module_path = Path(__file__).resolve().parent.parent / "yoda_core" / "smiles_builder.py"

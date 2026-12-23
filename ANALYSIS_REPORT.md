@@ -405,3 +405,897 @@ tests/test_structure_align.py    ...............                         [ 96%]
 tests/test_yoda_core.py          .....                                   [100%]
 ============================ 160 passed in 15.46s =============================
 ```
+
+---
+
+## 17. Faz 4 (v4.0) — Kovalent Olmayan Etkileşimler, Cetvel (Ruler) ve Metadata Motoru
+
+Faz 4 kapsamında, Yoda Studio yalnızca statik bir görselleştirici olmanın ötesine geçirilerek kantitatif atomik ölçüm ve moleküler etkileşim analizi yapabilen tam teşekküllü bir araştırma platformuna dönüştürülmüştür.
+
+### 17.1. Yeni Bilimsel ve Analitik Özellikler
+
+#### 1. Kovalent Olmayan Etkileşim (Non-Covalent Interactions) Motoru
+Biyomoleküllerin 3B katlanması, stabilitesi ve ligand bağlanmasında kritik rol oynayan kovalent olmayan etkileşimler için `scipy.spatial.cKDTree` tabanlı $O(N \log N)$ arama motoru geliştirildi:
+* **Disülfit Köprüleri (S–S Bonds):** İki Sistein (`CYS`, `CYX`) kalıntısının kükürt atomları (`SG`) arasında $1.8\text{ \AA} \le d \le 2.6\text{ \AA}$ mesafesindeki kovalent kükürt köprüleri tespit edilir.
+* **Tuz Köprüleri (Salt Bridges):** Asidik yan zincirler ($\text{ASP}\{\text{OD1, OD2}\}$, $\text{GLU}\{\text{OE1, OE2}\}$) ile bazik katyonik yan zincirler ($\text{LYS}\{\text{NZ}\}$, $\text{ARG}\{\text{NH1, NH2, NE}\}$, $\text{HIS}\{\text{ND1, NE2}\}$) arasındaki elektrostatik iyonik çekimler ($d \le 4.0\text{ \AA}$) tespit edilir.
+* **Hidrojen Bağları (Hydrogen Bonds):** Donör ve akseptör heteroatomlar ($\text{N, O}$) arasında $2.2\text{ \AA} \le d \le 3.5\text{ \AA}$ mesafesindeki H-bağları taranır; aynı kalıntı içi atomlar ve ardışık peptit omurgası ($\Delta \text{resi} \le 1$) elenir.
+* **3B Görselleştirme:** `ViewerWindow` üzerindeki `🔗 Kovalent Olmayan Etkileşimler` onay kutusu işaretlendiğinde sahnede disülfit bağları sarı (`#fbbf24`), tuz köprüleri açık mavi (`#38bdf8`) ve hidrojen bağları yeşil (`#4ade80`) 3B tüpler olarak çizilir.
+* **Biyofiziksel Rapor Entegrasyonu:** `Structure & Pocket Report` penceresinde her etkileşim türü sayıları, zincir/kalıntı etiketleri ve hassas mesafeleriyle listelenir.
+
+#### 2. Etkileşimli Atomlar Arası Mesafe ve Açı Cetveli (Distance & Angle Ruler)
+* **Mesafe Modu (Distance Mode):** İki atom arasındaki Öklid mesafesini ($\text{\AA}$) hesaplar ve 3B sahnede iki atomu birleştiren silindirik tüp ile küresel işaretçileri render eder.
+* **Bağ Açısı Modu (Bond Angle Mode):** Üç atom arasındaki bağ açısını ($^\circ$) ve iki bağ kolunun uzunluklarını ($\text{\AA}$) hesaplar.
+* **3B Nokta Seçimi (Point Picking):** PyVista `enable_point_picking` entegrasyonuyla kullanıcı 3B sahnede herhangi bir atoma tıkladığında en yakın atom $6.0\text{ \AA}$ toleransla otomatik yakalanır.
+* **Doğrudan İndeks Girişi:** Kullanıcı arayüzdeki spinbox'lar aracılığıyla atom indekslerini elle girebilir veya cetveli sıfırlayabilir (`Clear Ruler`).
+
+#### 3. PDB / mmCIF Başlık ve Deneysel Üstveri (Metadata) Motoru
+* `ParseReport` sınıfı genişletilerek `structure_id`, `title`, `classification`, `dep_date`, `exp_method`, `resolution` alanları eklendi.
+* PDB ayrıştırıcısında `HEADER`, `TITLE`, `EXPDTA`, `REMARK   2 RESOLUTION.  X.XX ANGSTROMS.` kayıtları ayrıştırılır.
+* mmCIF ayrıştırıcısında `_entry.id`, `_struct.title`, `_struct_keywords.pdbx_keywords`, `_database_PDB_rev.date_original`, `_exptl.method`, `_refine.ls_d_res_high` ve `_em_3d_reconstruction.resolution` etiketleri ayrıştırılır.
+* Çözünürlük, deneysel yöntem ve sınıf bilgisi `Overview` panelinde ve yapı raporunda kullanıcıya sunulur.
+
+---
+
+### 17.2. Matematiksel Formülasyonlar
+
+1. **Öklid Mesafesi (Euclidean Distance):**
+   $$d(\mathbf{p}_1, \mathbf{p}_2) = \|\mathbf{p}_1 - \mathbf{p}_2\| = \sqrt{(x_1 - x_2)^2 + (y_1 - y_2)^2 + (z_1 - z_2)^2}$$
+
+2. **Bağ Açısı (Bond Angle):**
+   Tepe noktası $\mathbf{p}_2$ olmak üzere $\mathbf{v}_1 = \mathbf{p}_1 - \mathbf{p}_2$ ve $\mathbf{v}_2 = \mathbf{p}_3 - \mathbf{p}_2$ vektörleri tanımlanır:
+   $$\cos\theta = \frac{\mathbf{v}_1 \cdot \mathbf{v}_2}{\|\mathbf{v}_1\| \|\mathbf{v}_2\|}, \qquad \theta = \arccos\big(\operatorname{clip}(\cos\theta, -1, 1)\big) \cdot \frac{180}{\pi} \in [0^\circ, 180^\circ]$$
+
+3. **Torsiyon / Dihedral Açısı (Dihedral Angle):**
+   Dört ardışık nokta $(\mathbf{p}_0, \mathbf{p}_1, \mathbf{p}_2, \mathbf{p}_3)$ ve merkez eksen birim vektörü $\hat{\mathbf{b}}_1 = \frac{\mathbf{p}_2 - \mathbf{p}_1}{\|\mathbf{p}_2 - \mathbf{p}_1\|}$ için:
+   $$\mathbf{v} = (\mathbf{p}_0 - \mathbf{p}_1) - \big((\mathbf{p}_0 - \mathbf{p}_1) \cdot \hat{\mathbf{b}}_1\big)\hat{\mathbf{b}}_1, \qquad \mathbf{w} = (\mathbf{p}_3 - \mathbf{p}_2) - \big((\mathbf{p}_3 - \mathbf{p}_2) \cdot \hat{\mathbf{b}}_1\big)\hat{\mathbf{b}}_1$$
+   $$\theta_{\text{dihed}} = \operatorname{atan2}\!\big((\mathbf{v} \times \hat{\mathbf{b}}_1) \cdot \mathbf{w},\; \mathbf{v} \cdot \mathbf{w}\big) \cdot \frac{180}{\pi} \in [-180^\circ, 180^\circ]$$
+
+---
+
+### 17.3. Faz 4 Kapsamında Tespit Edilen ve Düzeltilen Gizli Hatalar (#34 – #38)
+
+#### Hata #34 — HETATM Olarak İşaretlenmiş Nükleik Asit Kalıntılarının Organik Liganda Düşmesi
+* **Konum:** `yoda_core/structure.py` (`PDBParser._finalize`, satır 395–408)
+* **Kök Neden:** Kristalografik PDB dosyalarında modifiye edilmiş veya sentetik DNA/RNA nükleotitleri (örn. `DA`, `DT`, `DG`, `DC`, `A`, `U`, `G`, `C`) sıklıkla `HETATM` satırı olarak yazılır. `_finalize` aşamasında nükleik asit kontrolü yapılmadığı için bu nükleotitler `organic` kategorisine düşüyor, polimerik zincir yapısı ve ikincil yapı gösterimi bozuluyordu.
+* **Çözüm:** `_finalize` metodunda `res_name in NUCLEIC_RESIDUES` kontrolü en başa alındı; bu kalıntılar `category = 'polymer'` ve `is_nucleic = True` olarak işaretlendi.
+
+#### Hata #35 — Ligand Atom İsimlerinde 2 Harfli Elementlerin (`CL`, `BR`, `FE`, vb.) Tek Harfe Bozulması
+* **Konum:** `yoda_core/structure.py` (`infer_element`, satır 90–120)
+* **Kök Neden:** Ligandlarda yer alan `CLA`, `CL01`, `BR1`, `FE2`, `MN3`, `ZN1`, `CU2`, `SE4` gibi atom isimleri ayrıştırılırken, 2 harfli metal ve halojen tanıma kuralı sadece tam 2 karakterlik isimlerle sınırlıydı. 3 veya 4 karakterlik isimlerde geriye düşülerek (fallback) ilk harf alınıyor (`C`, `B`), klor klor atomları karbona, brom bor atomuna dönüşüyordu.
+* **Çözüm:** `is_het` durumunda ilk 2 karakterin `('CL', 'BR', 'FE', 'ZN', 'MG', 'MN', 'CU', 'NI', 'CO', 'SE')` listesinde olup olmadığı kontrol edildi; protein hidrojenleri (`HG21` -> `H`) korunarak ligand metalleri ve halojenleri eksiksiz ayrıştırıldı.
+
+#### Hata #36 — mmCIF Anahtar-Değer İkililerinde Değerin Alt Satırda veya Noktalı Virgül Bloğunda Olması Durumunda Kaybolması
+* **Konum:** `yoda_core/structure.py` (`_read_cif_category`, satır 500–530)
+* **Kök Neden:** mmCIF formatında `_struct.title` veya `_exptl.method` gibi tekil anahtar-değer alanlarında, değer anahtarın hemen yanında değil bir sonraki satırda veya çok satırlı noktalı virgül (`;...;`) metin bloğunda gelebilir. Eski kod yalnızca tek satırlı `toks[1]` yapısını okuduğu için bu değerler `None` kalıyordu.
+* **Çözüm:** `_read_cif_category` fonksiyonu genişletilerek sonraki satırdaki tırnaksız/tırnaklı dizgiler ve `;...;` blokları güvenli şekilde birleştirilerek değer tablosuna eklendi.
+
+#### Hata #37 — Seçim Motorunda PyMOL Takma Adları, Joker Karakterler ve Aralık Sözdizimi Eksikliği
+* **Konum:** `yoda_core/selection.py` (`_VALUE_CHAR`, `FLAG_KEYWORDS`, `_RESI_RE`, `_Matcher`)
+* **Kök Neden:** `water`, `waters`, `ligand`, `ligands`, `ion`, `ions` gibi PyMOL kullanıcılarının standart kullandığı anahtar kelimeler `FLAG_KEYWORDS` içinde tanımlı değildi. Ayrıca `name H*` ve `name C?` gibi Unix/PyMOL joker karakterleri (`*`, `?`) `fnmatch` yerine birebir eşitlik arıyordu ve `resi 10:20`, `resi 10..20`, `resi 10 - 20` gibi yaygın aralık sözdizimleri sözdizimi hatası (syntax error) veriyordu.
+* **Çözüm:** `_VALUE_CHAR` desenine `?` eklendi; `_Matcher` içine `fnmatch` joker desteği entegre edildi; `FLAG_KEYWORDS` genişletildi; `_RESI_RE` iki nokta ve çift nokta aralıklarını kabul edecek şekilde güncellendi.
+
+#### Hata #38 — `load_pdb_text` İçinde Başarısız Ayrıştırmada Mevcut Durumun Bozulması (State Corruption)
+* **Konum:** `app.py` (`ViewerWindow.load_pdb_text`, satır 2315–2330)
+* **Kök Neden:** Kullanıcı geçersiz veya boş atomlu bir PDB dosyası yüklemeye çalıştığında, `self.raw_structure_text = text` ataması ayrıştırma sonucundan önce yapılıyordu. Ayrıştırma `dlg_err_no_atoms` ile erken döndüğünde nesne tutarsız (inconsistent) bir duruma düşüyordu.
+* **Çözüm:** Ayrıştırma başarıyla tamamlanıp atom sayısı doğrulandıktan sonra `self.raw_structure_text`, `self.atoms` ve `self.last_parse_report` güncellenecek şekilde işlem sırası atomik hale getirildi.
+
+---
+
+### 17.4. Faz 4 (v4.0) Özet Tablosu
+
+| Hata / Özellik No | Modül / Dosya | Sorun / İhtiyaç | Uygulanan Çözüm | Durum |
+| :--- | :--- | :--- | :--- | :--- |
+| **#34** | `yoda_core/structure.py` | HETATM DNA/RNA nükleotitlerinin `organic` liganda dönüşmesi | `_finalize` içinde `NUCLEIC_RESIDUES` önceliğiyle polimer ve `is_nucleic=True` koruması sağlandı | ✅ Çözüldü |
+| **#35** | `yoda_core/structure.py` | Ligandlardaki `CLA`, `CL01`, `BR1`, `FE2` gibi 2 harfli elementlerin `C`, `B` olarak bozulması | `infer_element` içinde 2 harfli metal/halojen deseni genişletildi; protein hidrojenleri korundu | ✅ Çözüldü |
+| **#36** | `yoda_core/structure.py` | mmCIF sonraki satır veya `;...;` çok satırlı üstveri değerlerinin okunamaması | `_read_cif_category` içine alt satır ve noktalı virgül blok okuyucusu eklendi | ✅ Çözüldü |
+| **#37** | `yoda_core/selection.py` | PyMOL takma adları (`water`, `ligand`, `ion`), `*`/`?` jokerleri ve `10:20`, `10..20`, `10 - 20` aralık hataları | `FLAG_KEYWORDS`, `_VALUE_CHAR`, `_Matcher` ve `_collect_values` güncellendi | ✅ Çözüldü |
+| **#38** | `app.py` | Hatalı PDB yüklendiğinde `ViewerWindow` durumunun bozulması | Ayrıştırma doğrulanana kadar model durumunun ezilmesi engellendi | ✅ Çözüldü |
+| **Yeni (v4.0)** | `yoda_core/structure.py`, `app.py` | Kovalent olmayan etkileşimler motoru (H-bağları, tuz köprüleri, disülfit köprüleri) | `detect_non_covalent_interactions`, 3B renkli tüp render ve Yapı Raporu tablosu eklendi | ✅ Eklendi |
+| **Yeni (v4.0)** | `yoda_core/structure.py`, `app.py` | Mesafe ve bağ açısı cetveli (Ruler) | `compute_distance`, `compute_angle`, `compute_dihedral`, 3B point picking ve UI cetvel paneli eklendi | ✅ Eklendi |
+| **Yeni (v4.0)** | `yoda_core/structure.py`, `app.py` | PDB / mmCIF deneysel üstveri (çözünürlük, yöntem, başlık) ayrıştırma | `ParseReport` genişletildi; `Overview` ve Yapı Raporuna eklendi | ✅ Eklendi |
+
+---
+
+### 17.5. Güncel Doğrulama ve Test Sonuçları (Faz 4 — 174 Test)
+
+Tüm modüller ve arayüz pencereleri üzerinde yürütülen birim ve GUI entegrasyon testlerinin tamamı **0 hata ve 0 uyarı** ile başarıyla sonuçlanmıştır:
+
+```text
+tests/test_alignment.py          ....................................    [ 20%]
+tests/test_gui_app.py            ....                                    [ 22%]
+tests/test_meshing.py            ........................................[ 45%]
+tests/test_pdb_io.py             ...................                     [ 56%]
+tests/test_phase4.py             ..............                          [ 64%]
+tests/test_selection.py          .................                       [ 74%]
+tests/test_structure.py          ........................                [ 88%]
+tests/test_structure_align.py    ...............                         [ 97%]
+tests/test_yoda_core.py          .....                                   [100%]
+============================ 174 passed in 19.58s =============================
+```
+
+
+---
+
+## 18. Elektrostatik Yüzey Potansiyeli (ESP) Hesaplama ve Görselleştirme Motoru (Faz 5)
+
+### 18.1. Biyofiziksel ve Matematiksel Temel
+
+Elektrostatik etkileşimler; protein katlanması, enzim katalizi, DNA/RNA bağlanması ve ligand-protein kompleksleşmesinin birincil yönlendirici termodinamik kuvvetlerindendir. Yoda Studio v5.0 kapsamında geliştirilen Elektrostatik Yüzey Potansiyeli (ESP) motoru, moleküler yüzey üzerindeki tepe noktalarında (vertex) Coulomb potansiyel alanını analitik ve vektörel olarak hesaplar.
+
+#### 18.1.1. Coulombik Potansiyel Formülasyonu
+$N$ adet kısmi atomik yüke sahip bir biyomoleküler sistemde, moleküler yüzey üzerindeki herhangi bir $\mathbf{r}_s \in \mathbb{R}^3$ noktası için elektrostatik potansiyel $\phi(\mathbf{r}_s)$:
+
+$$\phi(\mathbf{r}_s) = \sum_{i=1}^{N} \frac{q_i}{4 \pi \varepsilon_0 \varepsilon_r \|\mathbf{r}_s - \mathbf{r}_i\|}$$
+
+Burada:
+- $q_i$: $i$. atomun temel yük cinsinden ($e = 1.602176634 \times 10^{-19}\text{ C}$) kısmi veya formal atomik yükü,
+- $\mathbf{r}_i$: $i$. atomun üç boyutlu uzay koordinatları ($\text{\AA}$ cinsinden),
+- $\mathbf{r}_s$: Yüzey tepe noktasının (vertex) üç boyutlu uzay koordinatları ($\text{\AA}$ cinsinden),
+- $\varepsilon_0$: Boşluğun elektriksel geçirgenliği ($\varepsilon_0 \approx 8.8541878128 \times 10^{-12}\text{ C}^2/(\text{N}\cdot\text{m}^2)$),
+- $k_e = \frac{1}{4 \pi \varepsilon_0} \approx 8.9875517923 \times 10^9\text{ N}\cdot\text{m}^2/\text{C}^2$,
+- $\varepsilon_r$: Ortamın bağıl dielektrik katsayısı.
+
+#### 18.1.2. Dielektrik Modelleri
+1. **Sabit Çözücü Dielektriği (Varsayılan):** Su çözücüsü için $\varepsilon_r = 78.5$, hidrofobik protein içi için $\varepsilon_r = 4.0$.
+2. **Mesafeye Bağımlı Dielektrik Modeli (Distance-Dependent Dielectric - $\varepsilon(r) = 4r$):**
+   Su moleküllerinin elektrik alana karşı yönelimsel polarizasyonunun mesafeyle arttığı durumları temsil etmek üzere opsiyonel mesafe modeli desteklenir:
+   $$\varepsilon(r) = 4 \|\mathbf{r}_s - \mathbf{r}_i\| \implies \phi_{\text{dist}}(\mathbf{r}_s) = \sum_{i=1}^{N} \frac{q_i}{16 \pi \varepsilon_0 \|\mathbf{r}_s - \mathbf{r}_i\|^2}$$
+
+#### 18.1.3. Termal Voltaj Normalizasyonu ($k_B T / e$) ve Clamping
+Biyofizik ve yapısal biyoloji literatüründe (APBS, PyMOL, DelPhi standartları) elektrostatik potansiyel boyutsal voltaj yerine termal voltaj cinsinden normalize edilir:
+$$V_{\text{th}} = \frac{k_B T}{e} \approx 0.02569257\text{ V} \quad (T = 298.15\text{ K})$$
+$$C_{\text{thermal}} = \frac{k_e \cdot e}{10^{-10}\text{ m} \cdot V_{\text{th}}} = \frac{14.399645\text{ V}\cdot\text{\AA}}{0.02569257\text{ V}} \approx 560.4583\text{ } (k_B T / e) \cdot \text{\AA} / e$$
+
+Normalize potansiyel değeri $\tilde{\phi}(\mathbf{r}_s) \in [-10, +10]\text{ }k_B T / e$ aralığına kırpılır (clamping):
+$$\tilde{\phi}(\mathbf{r}_s) = \operatorname{clip}\left(\frac{\phi(\mathbf{r}_s)}{k_B T / e}, -10.0, +10.0\right)$$
+
+---
+
+### 18.2. Kısmi Yük Kütüphanesi (`AMBER_PARTIAL_CHARGES` & `AMBER_HEAVY_CHARGES`)
+
+1. **AMBER99 / ff14SB Tüm Atom (All-Atom) Kütüphanesi:**
+   - 20 standart amino asit (`ALA`, `ARG`, `ASN`, `ASP`, `CYS`, `GLN`, `GLU`, `GLY`, `HIS`, `HID`, `HIE`, `HIP`, `ILE`, `LEU`, `LYS`, `MET`, `PHE`, `PRO`, `SER`, `THR`, `TRP`, `TYR`, `VAL`) için omurga ve yan zincir atomik kısmi yükleri eksiksiz tanımlanmıştır.
+   - Nükleik asitler (`DA`, `DT`, `DG`, `DC`, `A`, `U`, `G`, `C`) için omurga fosfat grubu ($\text{O1P}, \text{O2P} \approx -0.78e$, $\text{P} \approx +1.17e$), riboz/deoksiriboz ve baz kısmi yükleri entegre edilmiştir.
+2. **Kristalografi Birleşik Atom (United-Atom) Fallback Motoru:**
+   Kristalografik X-ray PDB dosyalarında hidrojen atomları çoğunlukla yer almaz. Hidrojensiz yapılarda yük dengesinin bozulmaması için:
+   - `ASP` ($\text{OD1}, \text{OD2} = -0.50e \implies \text{Net } -1.0e$),
+   - `GLU` ($\text{OE1}, \text{OE2} = -0.50e \implies \text{Net } -1.0e$),
+   - `LYS` ($\text{NZ} = +1.00e \implies \text{Net } +1.0e$),
+   - `ARG` ($\text{NH1}, \text{NH2} = +0.50e \implies \text{Net } +1.0e$),
+   - Nükleik fosfatlar ($\text{O1P}, \text{O2P} = -0.50e \implies \text{Net } -1.0e$)
+   otomatik algılanarak hidrojen yokluğunda dahi kusursuz biyofiziksel dipol ve yük dengesi korunur.
+3. **Formal Yük ve Bilinmeyen Atom Güvenliği:**
+   - Kofaktör ve inorganik iyonlar için formal yük tablosu: $\text{MG}^{2+} \to +2.0$, $\text{ZN}^{2+} \to +2.0$, $\text{CA}^{2+} \to +2.0$, $\text{FE}^{2+/3+} \to +2.0/+3.0$, $\text{NA}^+ \to +1.0$, $\text{K}^+ \to +1.0$, $\text{CL}^- \to -1.0$.
+   - Kalsiyum iyonu (`CA`) ile polimer alfa karbonu (`CA`) çakışmasını önleyen polimer/hetatm ayrıştırma kuralı uygulanmıştır.
+   - Bilinmeyen veya tanımlanmamış atomlar çökmeye yol açmaksızın güvenle $0.0e$ yük alır.
+
+---
+
+### 18.3. Performans ve $O(M \cdot N)$ Blok Optimizasyonu
+
+$M$ yüzey tepe noktası ve $N$ atom için klasik hesaplama $O(M \cdot N)$ karmaşıklığa sahiptir. Yüksek çözünürlüklü yüzeylerde ($M \approx 50.000$, $N \approx 5.000$) bellek taşmalarını önlemek ve performansı maksimize etmek amacıyla:
+1. **Vektörize Blok Çarpımı (Chunked NumPy Evaluation):**
+   Yüzey noktaları $1.000 \times N$ bloklar halinde işlenir. Yalnızca sıfırdan farklı ($|q_i| > 10^{-6}$) yüke sahip atomlar mesafe matrisine dahil edilir.
+2. **Karesel Mesafe ve Kesme Yarıçapı ($R_{\text{cutoff}} = 15.0\text{ \AA}$):**
+   Karekök işlemi yalnızca kesme yarıçapı içindeki atomlar için hesaplanır; mesafe karesi ($d^2 \le R_{\text{cutoff}}^2$) filtresi ile CPU döngüleri optimize edilir.
+3. **Sıfıra Bölme Koruması:**
+   $d = \max(d, 0.5\text{ \AA})$ ile yüzey noktalarının atom merkezlerine çok yakın olması durumunda sayısal kararsızlık (singularity) engellenir.
+
+---
+
+### 18.4. Görselleştirme ve Renk Skalası (`app.py` & `yoda_core/meshing.py`)
+
+1. **Arayüz Entegrasyonu:**
+   - `ViewerWindow.combo_color` açılır menüsüne `"⚡ Elektrostatik Potansiyel (ESP)"` (TR) ve `"⚡ Electrostatic Potential (ESP)"` (EN) eklendi.
+   - `COL_ESP = 6` sabiti `yoda_core/meshing.py` içine eklendi.
+2. **PyVista Yüzey Boyama:**
+   - Yüzey gösterimi veya ESP modu seçildiğinde `poly.point_data['ESP'] = esp_values` skaler alanı oluşturulur.
+   - Simetrik kırmızı-beyaz-mavi colormap (`['#ef4444', '#ffffff', '#3b82f6']`) uygulanır:
+     - Asidik / Negatif Bölgeler ($-10\text{ }k_B T / e$): Kırmızı (`#ef4444`),
+     - Nötr / Hidrofobik Bölgeler ($0\text{ }k_B T / e$): Beyaz (`#ffffff`),
+     - Bazik / Pozitif Bölgeler ($+10\text{ }k_B T / e$): Mavi (`#3b82f6`).
+3. **Lejant (Scalar Bar) ve Sızıntısız Aktör Yönetimi:**
+   - Sahnede `add_scalar_bar` ile `title="ESP (k_B T / e)"` ve 5 etiketli ($-10, -5, 0, +5, +10$) skaler çubuk gösterilir.
+   - Mod değiştirildiğinde `_clear_scene_actors` içinde tüm skaler çubuklar `remove_scalar_bar` ile temizlenir; aktör sızıntısı (leak) %0'dır.
+   - Dışa aktarma (Trimesh / OBJ / STL) için tepe noktası RGB renkleri `esp_to_rgb` fonksiyonuyla `tmesh.visual.vertex_colors` üzerine eşitlenir.
+
+---
+
+### 18.5. Faz 5 Doğrulama ve Test Sonuçları (182 Test, %100 Başarı)
+
+`tests/test_electrostatics.py` altında oluşturulan 8 yeni test ve mevcut 174 birim/entegrasyon testi eksiksiz doğrulanmıştır:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **ESP-1** | `test_basic_charge_potential_na_and_cl` | $\text{NA}^+$ çevresinde $\phi > 0$, $\text{CL}^-$ çevresinde $\phi < 0$; $\text{MG}^{2+} > \text{NA}^+$ kontrolü | ✅ Geçti |
+| **ESP-2** | `test_dipole_gradient_asp_lys` | Yan yana ASP ve LYS arasında beklenen negatif $\to$ pozitif zıt kutup gradyanı | ✅ Geçti |
+| **ESP-3** | `test_unknown_atom_safety` | Bilinmeyen HETATM atomlarının $0.0e$ yük alarak çökmeksizin hesaplanması | ✅ Geçti |
+| **ESP-4** | `test_nucleic_acid_charges_and_aliases` | DNA/RNA nükleotit yükleri ve $\text{OP1} \leftrightarrow \text{O1P}$ fosfat takma adları | ✅ Geçti |
+| **ESP-5** | `test_dielectric_models_and_clamping` | Sabit dielektrik, $\varepsilon(r) = 4r$ ve $[-10, +10]\text{ }k_BT/e$ clamping sınırları | ✅ Geçti |
+| **ESP-6** | `test_esp_to_rgb_colormap` | Simetrik Kırmızı-Beyaz-Mavi palet ($[-10, 0, +10]$ için RGB) doğrulaması | ✅ Geçti |
+| **ESP-7** | `test_meshing_build_mesh_esp_surface` | `build_mesh` çağrısında `poly.point_data['ESP']` skaler alanının üretimi | ✅ Geçti |
+| **ESP-8** | `test_gui_esp_color_mode_actor_and_legend` | `ViewerWindow` üzerinde ESP modunun aktör ve skaler çubuğu hatasız çizmesi | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 182 items
+
+tests\test_alignment.py ....................................             [ 19%]
+tests\test_electrostatics.py ........                                    [ 24%]
+tests\test_gui_app.py ....                                               [ 26%]
+tests\test_meshing.py ........................................           [ 48%]
+tests\test_pdb_io.py ...................                                 [ 58%]
+tests\test_phase4.py ..............                                      [ 66%]
+tests\test_selection.py .................                                [ 75%]
+tests\test_structure.py ........................                         [ 89%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 182 passed in 25.25s =============================
+```
+
+---
+
+## 19. Çözücüye Erişilebilir Yüzey Alanı (SASA) ve Göreceli Erişilebilirlik (RSA) Motoru (Faz 6)
+
+### 19.1. Biyofiziksel ve Matematiksel Temel
+
+Protein katlanmasının temel itici gücü olan **hidrofobik etki (hydrophobic effect)**, apolar yan zincirlerin suyla temas eden yüzey alanını minimize ederek proteinin iç çekirdeğine gömülmesiyle ortaya çıkar. Yoda Studio v6.0 kapsamında geliştirilen [`yoda_core/sasa.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/sasa.py) modülü, **Shrake-Rupley (1973)** sayısal küre integrali algoritmasını altın spiral (Fibonacci küresi) örneklemesi ve `scipy.spatial.cKDTree` uzaysal indekslemesi ile $O(N \log N)$ karmaşıklıkta uygular.
+
+#### 19.1.1. Shrake-Rupley Küresel Nokta İntegrali
+Su molekülü küresel bir prob ($R_{\text{probe}} = 1.4\text{ \AA}$) olarak modellenir. Her atom $i$ için van der Waals yarıçapı $R_i$ alınarak genişletilmiş çözücü merkezli yarıçap tanımlanır:
+$$R_{\text{tot}, i} = R_i + R_{\text{probe}}$$
+
+Birim küre $S^2$ üzerinde $N_{\text{pts}}$ ($92$ veya $256$) adet eşdağılımlı yön vektörü $\mathbf{u}_k \in \mathbb{R}^3$, altın açı $\phi = \pi(3 - \sqrt{5})$ kullanılarak Fibonacci kafesiyle üretilir:
+$$y_k = 1 - \frac{2(k + 0.5)}{N_{\text{pts}}}, \qquad r_k = \sqrt{\max(0, 1 - y_k^2)}, \qquad \theta_k = k \cdot \phi$$
+$$\mathbf{u}_k = \big(r_k \cos\theta_k,\; y_k,\; r_k \sin\theta_k\big), \quad k = 0, \dots, N_{\text{pts}} - 1$$
+
+Atom $i$'nin merkez koordinatı $\mathbf{r}_i$ etrafındaki test noktaları:
+$$\mathbf{p}_{i,k} = \mathbf{r}_i + R_{\text{tot}, i} \cdot \mathbf{u}_k$$
+
+Bir test noktası $\mathbf{p}_{i,k}$, komşu herhangi bir atom $j \neq i$ için $\|\mathbf{p}_{i,k} - \mathbf{r}_j\| < R_{\text{tot}, j}$ koşulunu sağlıyorsa **gömülü (buried)**, hiçbir komşu atomun genişletilmiş küresi içine düşmüyorsa **çözücüye erişilebilir (accessible)** kabul edilir. Atomik SASA ($\text{\AA}^2$):
+$$\text{SASA}_i = 4 \pi R_{\text{tot}, i}^2 \cdot \frac{N_{\text{accessible}, i}}{N_{\text{pts}}}$$
+
+#### 19.1.2. `cKDTree` ile $O(N \log N)$ Uzaysal Komşuluk Optimizasyonu
+İki atomun genişletilmiş kürelerinin kesişebilmesi için merkezleri arasındaki uzaklık en fazla $R_{\text{search}} = 2 \cdot (R_{\max} + R_{\text{probe}})$ olabilir. `cKDTree.query_pairs(r=R_search)` ile yalnızca gerçekte örtüşen ($\|\mathbf{r}_i - \mathbf{r}_j\| < R_{\text{tot}, i} + R_{\text{tot}, j}$) komşu atom çiftleri saptanır ve her atom için NumPy vektörizasyonu ile yalnız yerel komşuları ($\sim 15\text{–}30$ atom) taranır.
+
+#### 19.1.3. Kalıntı Bazlı SASA ve Göreceli Erişilebilirlik (RSA)
+Her polimer kalıntısı $r$ için atomik erişilebilir alanlar toplanır ve Tien et al. (2013) standart Gly-X-Gly tripeptid maksimum erişilebilirlik referans değerleri ($\text{MaxSASA}_r$) ile normalize edilir:
+$$\text{SASA}_r = \sum_{i \in r} \text{SASA}_i, \qquad \text{RSA}_r = \frac{\text{SASA}_r}{\text{MaxSASA}_r} \times 100$$
+
+Kalıntılar biyofiziksel erişilebilirlik sınıflarına ayrılır:
+- $\text{RSA}_r < 20\%$ : **Gömülü / Hidrofobik Çekirdek (`buried`)**
+- $20\% \le \text{RSA}_r < 50\%$ : **Orta Derecede Erişilebilir (`partially_exposed`)**
+- $\text{RSA}_r \ge 50\%$ : **Yüksek Derecede Suya Açık (`highly_exposed`)**
+
+---
+
+### 19.2. Arayüz, 3B Görselleştirme ve Biyofiziksel Rapor Entegrasyonu (`app.py` & `yoda_core/meshing.py`)
+
+1. **Biyofiziksel Yapı Raporu (`ViewerWindow.build_structure_report_html`):**
+   - Toplam moleküler SASA ($\text{\AA}^2$), Polar SASA ($\text{N, O}$ atomları — $\text{\AA}^2$ ve $\%$) ve Apolar SASA ($\text{C, S}$ atomları — $\text{\AA}^2$ ve $\%$) oranları raporlanır.
+   - Kalıntıların gömülü, yarı-açık ve suya açık dağılım sayıları gösterilir.
+   - **En Çok Çözücüye Açık 10 Kalıntı (`Top 10 Most Solvent-Exposed Residues`)** ve **Çekirdeğe En Derin Gömülü 10 Kalıntı (`Top 10 Most Buried Core Residues`)** hem SASA ($\text{\AA}^2$) hem de RSA ($\%$) değerleriyle listelenir.
+2. **3B SASA / RSA Renklendirme Modu (`COL_SASA = 7`):**
+   - `ViewerWindow.combo_color` menüsüne `"💧 Çözücü Erişilebilirliği (SASA / RSA)"` (TR) ve `"💧 Solvent Accessibility (SASA / RSA)"` (EN) eklendi.
+   - Gömülü kalıntılar ($\text{RSA} < 20\%$) sıcak sarı/turuncu (`#f58c16`), orta erişilebilir kalıntılar ($20\text{–}50\%$) altın sarısı (`#eec638`), suya açık kalıntılar ($\text{RSA} \ge 50\%$) ise açık mavi/cyan (`#22d3ee`) ile renklendirilir ve sağ üst köşede dinamik RSA lejantı gösterilir.
+
+---
+
+### 19.3. Faz 6 Doğrulama ve Test Sonuçları (188 Test, %100 Başarı)
+
+[`tests/test_sasa.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_sasa.py) altında oluşturulan 6 kapsamlı birim ve GUI entegrasyon testi ile birlikte toplam **188 test 0 hata ile** doğrulanmıştır:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **SASA-1** | `test_isolated_single_carbon_atom` | İzole tek karbon atomu için $\text{SASA} \approx 4\pi (R_C + 1.4)^2 = 120.76\text{ \AA}^2$ ($<\%1$ hata) | ✅ Geçti |
+| **SASA-2** | `test_overlapping_two_atoms` | Örtüşen iki karbon atomunda temas yüzeyinin kapanması ($\text{SASA}_{\text{toplam}} \ll 2\text{SASA}_{\text{izole}}$) ve analitik küresel kapak doğrulaması | ✅ Geçti |
+| **SASA-3** | `test_crambin_1crn_hydrophobic_vs_charged` | Standart protein `1CRN` (Krambin) üzerinde hidrofobik (`LEU, ILE, VAL`) kalıntıların gömülü, yüklü (`ARG, LYS, ASP, GLU`) kalıntıların açık çıkması | ✅ Geçti |
+| **SASA-4** | `test_rsa_classification_and_polar_apolar_breakdown` | $\text{RSA}$ eşikleri ($<20\%, 20\text{–}50\%, \ge 50\%$), polar/apolar toplamları ve su (`HOH`) dışlama kontrolü | ✅ Geçti |
+| **SASA-5** | `test_sasa_colors_and_meshing_integration` | Gömülü (turuncu/sarı) vs açık (cyan/mavi) RGB dönüşümü ve `build_mesh` (`COL_SASA`) entegrasyonu | ✅ Geçti |
+| **SASA-6** | `test_gui_sasa_color_mode_and_structure_report` | `ViewerWindow` SASA/RSA renk modu, 3B lejant ve Biyofiziksel Yapı Raporu HTML doğrulaması | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 188 items
+
+tests\test_alignment.py ....................................             [ 19%]
+tests\test_electrostatics.py ........                                    [ 23%]
+tests\test_gui_app.py ....                                               [ 25%]
+tests\test_meshing.py ........................................           [ 46%]
+tests\test_pdb_io.py ...................                                 [ 56%]
+tests\test_phase4.py ..............                                      [ 64%]
+tests\test_sasa.py ......                                                [ 67%]
+tests\test_selection.py .................                                [ 76%]
+tests\test_structure.py ........................                         [ 89%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 188 passed in 28.93s =============================
+```
+
+---
+
+## 20. Eşzamanlı Dizi-Yapı Gezinti Çubuğu (`SequenceInspectorWidget`) ve Çift Yönlü 3B Etkileşim Motoru (Faz 7)
+
+### 20.1. Mimari ve Görsel Tasarım
+
+Yüklenen protein ve nükleik asit zincirlerinin birincil dizisi ile 3B PyVista (`QtInteractor`) sahnesi arasında çift yönlü (bidirectional) ve gerçek zamanlı senkronizasyon sağlamak üzere [`SequenceInspectorWidget`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/app.py#L1562-L1868) ve [`ResidueCellWidget`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/app.py#L1440-L1559) bileşenleri geliştirilmiş, ayrıca çekirdek katmana [`extract_chain_residues`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/structure.py#L811-L889) ile [`classify_residue_physicochemical`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/structure.py#L793-L808) fonksiyonları eklenmiştir.
+
+1. **Kalıntı Kutucukları (`ResidueCellWidget`):**
+   - `QScrollArea` içerisinde yatay olarak kaydırılabilir şerit üzerinde her amino asit veya nükleotit `38×46 px` boyutunda etkileşimli bir kutucuk olarak sunulur.
+   - Kutucuğun üst kısmında kalın tek harfli kod (`M`, `V`, `L`, ...), alt kısmında ise kalıntı numarası ve varsa ekleme kodu (`1`, `2`, `10A`, ...) gösterilir.
+2. **İkincil Yapı ve Fizikokimyasal Renklendirme Modları:**
+   - **İkincil Yapı (`'ss'`, Varsayılan):**
+     - $\alpha$-Sarmal (`'H'`): Yumuşak Pembe (`#4a1d3a` arkaplan, `#ec4899` kenarlık),
+     - $\beta$-Tabaka (`'E'`): Yumuşak Sarı (`#453815` arkaplan, `#eab308` kenarlık),
+     - İlmek / Düzensiz (`'C'`): Yumuşak Gri (`#1e293b` arkaplan, `#64748b` kenarlık).
+   - **Fizikokimyasal Özellik (`'physicochemical'`):**
+     - Hidrofobik (`ALA, VAL, ILE, LEU, MET, PHE, TRP, PRO, CYS`): Sıcak Kehribar (`#3b2a18`),
+     - Pozitif Yüklü (`ARG, LYS, HIS`): Yumuşak Mavi (`#172e54`),
+     - Negatif Yüklü (`ASP, GLU`): Yumuşak Mercan/Kırmızı (`#471b24`),
+     - Polar (`SER, THR, ASN, GLN, TYR, GLY`): Yumuşak Turkuaz (`#13383c`),
+     - Nükleik (`DA, DT, DG, DC, A, U, G, C`): Yumuşak Mor (`#2e1d4c`).
+3. **Çoklu Zincir Sekmeleri (`QTabBar`):**
+   - Çok zincirli yapılarda (`Chain A`, `Chain B`, ...) şeridin üst barında her zincirin adını ve kalıntı sayısını gösteren hızlı geçiş sekmeleri yer alır.
+
+---
+
+### 20.2. Çift Yönlü Etkileşim Mekanizması (Bidirectional Linking) ve Performans Güvenliği
+
+1. **Diziden 3B Sahneye (`Sequence -> 3D`):**
+   - **Hover (Üzerine Gelme — `enterEvent` / `leaveEvent`):** Fare bir kalıntı kutucuğunun üzerine geldiğinde `rebuild_scene()` **asla** çağrılmaz. Bunun yerine tekil ve hafif bir `vtkActor` (`ViewerWindow.highlight_actor`) ilgili kalıntının $C_\alpha$ (veya nükleik asitlerde $C4'/P$) atom koordinatına `SetPosition(...)` ile anında taşınır. Fare ayrıldığında `plotter.remove_actor(self.highlight_actor)` güvenli `try-except` bloğu içinde temizlenir.
+   - **Tek Tıklama (Seçim):** Kalıntının tüm atom indeksleri `ViewerWindow.selected_indices` kümesine eklenir ve PyMOL seçim motoru (`resi <num> and chain <ch>`) ile senkronize edilerek 3B seçim halesi çizilir.
+   - **Çift Tıklama (Kamerayla Odaklanma):** Kalıntı seçilir ve `zoom_to_selection()` çağrılarak kamera doğrudan ilgili kalıntının 3B sınırlayıcı kutusuna odaklanır.
+   - **Sürükleme ile Çoklu Aralık Seçimi (Range Dragging):** Kullanıcı dizi şeridi üzerinde fareyle sürükleme yaptığında başlangıç ve bitiş kutucukları arasındaki tüm kalıntılar (`resi <start>-<end> and chain <ch>`) tek hamlede seçilir.
+2. **3B Sahneden Diziye (`3D -> Sequence`):**
+   - Kullanıcı 3B sahnede bir atoma tıkladığında (`on_scene_point_picked`), en yakın atomun ait olduğu `(chain, resi, icode)` kalıntısı bulunur, gerekirse ilgili zincir sekmesine otomatik geçilir, `ensureWidgetVisible` ve yatay kaydırma çubuğu (`horizontalScrollBar`) ile ilgili kutucuğa odaklanılır ve kutucuk vurgulanır.
+
+---
+
+### 20.3. Faz 7 Doğrulama ve Test Sonuçları (192 Test, %100 Başarı)
+
+[`tests/test_sequence_inspector.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_sequence_inspector.py) altında oluşturulan 4 kapsamlı birim ve GUI entegrasyon testi ile birlikte toplam **192 test 0 hata ile** doğrulanmıştır:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **SEQ-1** | `test_sequence_loading_letters_and_residue_numbers` | Çok zincirli PDB ve `1CRN` yüklendiğinde harf sayısı, tek harfli kodlar, kalıntı numaraları, `QTabBar` zincir geçişleri, ikincil yapı/fizikokimyasal renk modları ve `en`/`tr` dil desteği | ✅ Geçti |
+| **SEQ-2** | `test_sequence_click_and_range_drag_selection` | 5. kalıntıya tıklandığında `ViewerWindow.selected_indices` kümesinin o kalıntının atom indekslerini içermesi, çift tıklama kamera odaklaması ve aralık sürükleme (`resi 3-7 and chain A`) | ✅ Geçti |
+| **SEQ-3** | `test_3d_scene_point_pick_scrolls_and_focuses_sequence` | Simüle edilmiş 3B atom tıklamasında yatay kaydırıcının (`horizontalScrollBar`) doğru konuma odaklanması, kutucuk vurgusu ve otomatik zincir sekmesi değişimi | ✅ Geçti |
+| **SEQ-4** | `test_rapid_hover_no_vtk_actor_leak_and_no_rebuild` | 90 hızlı hover işleminde `rebuild_scene()` çağrısının `0` olması ve `plotter.renderer.actors` içinde VTK aktör sızıntısı (leak) olmaması | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 192 items
+
+tests\test_alignment.py ....................................             [ 18%]
+tests\test_electrostatics.py ........                                    [ 22%]
+tests\test_gui_app.py ....                                               [ 25%]
+tests\test_meshing.py ........................................           [ 45%]
+tests\test_pdb_io.py ...................                                 [ 55%]
+tests\test_phase4.py ..............                                      [ 63%]
+tests\test_sasa.py ......                                                [ 66%]
+tests\test_selection.py .................                                [ 75%]
+tests\test_sequence_inspector.py ....                                    [ 77%]
+tests\test_structure.py ........................                         [ 89%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 192 passed in 33.40s =============================
+```
+
+---
+
+## 21. 2B Ligand Etkileşim Haritası Motoru (2D Interaction Diagram / PoseView — Faz 8)
+
+### 21.1. Kemoinformatik ve Matematiksel Temel
+
+Protein-ligand bağlanma ceplerini makale, tez ve patent kalitesinde 2 boyutlu şematik bir diyagram olarak çizen [`yoda_core/interaction_2d.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/interaction_2d.py) modülü, harici ağır kütüphanelere (RDKit vb.) bağımlılık duymaksızın %100 saf Python ve NumPy ile geliştirilmiştir.
+
+#### 21.1.1. Ligand 2B Düzlem İzdüşümü (`project_ligand_2d`)
+1. **Temel Bileşen Analizi (PCA / SVD İzdüşümü):**
+   3B ligand atom koordinatları $\mathbf{X} \in \mathbb{R}^{N \times 3}$ kütle merkezi $\boldsymbol{\mu}$ etrafında merkezlenir ve Tekil Değer Ayrışımı uygulanır:
+   $$\mathbf{X}_c = \mathbf{X} - \boldsymbol{\mu} = \mathbf{U} \mathbf{\Sigma} \mathbf{V}^T$$
+   En büyük iki varyans eksenine ($\mathbf{V}_{:, :2}$) izdüşüm alınarak başlangıç 2B koordinatları elde edilir:
+   $$\mathbf{P}_0 = \mathbf{X}_c \mathbf{V}_{:, :2} \in \mathbb{R}^{N \times 2}$$
+   Düzlemsel moleküllerde (örneğin uzayda keyfi bir açıyla döndürülmüş benzen halkasında, $\sigma_3 \approx 0$), bu ortogonal izdüşüm **tam bir izometri** olup tüm 1-2, 1-3 ve 1-4 atomlar arası mesafeleri ($\|\mathbf{p}_i - \mathbf{p}_j\| = \|\mathbf{x}_i - \mathbf{x}_j\|$) sıfır bozulmayla korur.
+2. **Yay-Kuvvet (Force-Directed Graph Layout) Optimizasyonu:**
+   Düzlemsel olmayan 3B konformerlerde ($\sigma_3 \ge 10^{-2}\text{ \AA}$) izdüşüm sonrası oluşabilecek bağ kısalmalarını, halka bozulmalarını ve sterik atom çakışmalarını önlemek için harmonik yay-kuvvet ve sterik itme enerjisi minimize edilir:
+   - **1-2 Kovalent Bağ Yayları ($E_1$):** Hedef uzunluk $L_{ij} = d_{3D}(i, j)$, yay sabiti $k_1 = 1.0$.
+   - **1-3 Geminal Açı ve 1-4 Halka Yayları ($E_2$):** Bağ açılarını ve 5/6 üyeli halkaların düzgün çokgen geometrisini korumak için $k_2 = 0.45\text{–}0.50$.
+   - **Sterik Çakışma İtmesi:** Bağlı olmayan atom çiftleri 2B düzlemde $d_{\text{clash}} = 1.15\text{ \AA}$ mesafeden daha fazla yaklaştığında itici kuvvet uygulanır.
+
+#### 21.1.2. Çevreleyen Amino Asitlerin Radyal Konumlandırılması ve Açısal Çarpışma Önleme
+- Ligand atomlarına $\le 4.0\text{ \AA}$ (aromatik $\pi-\pi$ halkaları için merkez-merkez $\le 5.5\text{ \AA}$) mesafedeki cep kalıntıları tespit edilir.
+- Her kalıntı, etkileşimde bulunduğu ligand atomunun / halkasının merkezden dışarıya doğru uzanan radyal vektörü ($\hat{\mathbf{u}}_r$) boyunca yerleştirilir.
+- Birden fazla kalıntının benzer radyal açılara düşmesi durumunda iteratif açısal gevşetme ($\Delta\theta \ge \Delta\theta_{\min}$) uygulanarak kalıntı kapsüllerinin (`ASP 102`, `HIS 57`, `SER 195`, `PHE 215` vb.) birbiriyle veya ligandla çakışması engellenir.
+
+#### 21.1.3. IUPAC / PoseView Etkileşim Sembolojisi ve Saf Vektörel SVG Üretimi (`generate_interaction_svg`)
+- **Hidrojen Bağları (`hbond`):** Donörden akseptöre doğru yönelen (`marker-end="url(#hbond-arrow)"`) mavi kesikli çizgi (`stroke-dasharray="6,4"`) ve orta noktada mesafe etiketi (`2.8 Å`).
+- **Tuz Köprüleri (`salt_bridge`):** Asidik (`ASP`, `GLU`) ve bazik (`LYS`, `ARG`, `HIS`) gruplar ile ligandın zıt yüklü atomları arasında çift paralel çizgi ve kırmızı (`-`) / mavi (`+`) yük daireleri.
+- **$\pi-\pi$ İstiflenmesi (`pi_stacking`):** 5 ve 6 üyeli düzlemsel/aromatik ligand halkaları (`detect_aromatic_rings`) ile aromatik amino asit (`PHE`, `TYR`, `TRP`, `HIS`) halkaları arasında paralel mor kesikli çizgiler (`#9333ea`, `stroke-dasharray="5,4"`) ve $\pi-\pi$ rozeti.
+- **Hidrofobik Temaslar (`hydrophobic`):** Kalıntı kapsülünün liganda bakan kenarında yeşil yay (`<path class="hydrophobic-arc">`) ve dışa bakan kirpik/çubuklar (`<line class="hydrophobic-spoke">`, sunburst arc).
+- **Çözücüye Bakan Yüzey (`solvent_exposure`):** Fibonacci küresi nokta integraliyle (`compute_ligand_solvent_exposure`) ligandın protein tarafından örtülmeyen açık uçlarındaki atomlar saptanır ve arkalarında mavi çözücü halesi (`<circle class="solvent-halo">`) çizilir.
+
+---
+
+### 21.2. Arayüz Entegrasyonu (`LigandDiagramDialog` — `app.py`)
+
+1. **`ViewerWindow` Bağlantıları:**
+   - Sol kontrol panelindeki **Genel Bakış (`Overview`)** kutusuna ve **Yapı & Bağlanma Cebi Raporu (`Structure & Pocket Report`)** penceresinin alt çubuğuna **`🗺️ 2B Etkileşim Haritası` (`🗺️ 2D Interaction Diagram`)** butonu eklendi.
+2. **`LigandDiagramDialog` Özellikleri:**
+   - Yapıdaki tüm organik ligandları ve inorganik kofaktörleri otomatik listeleyen **Ligand Seçici (`QComboBox`)**, **Cep Mesafesi (`QDoubleSpinBox`, varsayılan `4.0 Å`)** ve **Koyu/Açık Tuval (`QCheckBox`)** kontrolleri içerir.
+   - Vektörel SVG haritası `QSvgWidget` bileşeni üzerinde kayıpsız olarak render edilir.
+   - **`💾 SVG Olarak Kaydet`** butonu ile standart W3C XML/SVG dosyası; **`📸 PNG Olarak Kaydet (300 DPI)`** butonu ile `QSvgRenderer` üzerinden `dotsPerMeter = 300 / 0.0254` üstverisine sahip yüksek çözünürlüklü yayın/tez görseli dışa aktarılır.
+
+---
+
+### 21.3. Faz 8 Doğrulama ve Test Sonuçları (198 Test, %100 Başarı)
+
+[`tests/test_interaction_2d.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_interaction_2d.py) altında oluşturulan 6 kapsamlı birim ve GUI entegrasyon testi ile birlikte toplam **198 test 0 hata ve 0 uyarı ile** doğrulanmıştır:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **I2D-1** | `test_planar_benzene_2d_projection_preserves_interatomic_distances` | 3B uzayda eğik düzlemsel benzen halkasının 2B düzleme izdüşürüldüğünde tüm atomlar arası mesafelerin ($1.395\text{ \AA}$) korunması | ✅ Geçti |
+| **I2D-2** | `test_nonplanar_ligand_force_directed_resolves_clashes` | Düzlemsel olmayan 3B ligand konformerinde yay-kuvvet optimizasyonunun 2B sterik çakışmaları gidermesi | ✅ Geçti |
+| **I2D-3** | `test_hbond_interaction_line_has_stroke_dasharray_and_distance` | Bilinen H-bağı (`SER 195` $\to$ ligand `O1`, $2.8\text{ \AA}$) içeren komplekste SVG çıktısının `stroke-dasharray` ve `2.8 Å` içermesi | ✅ Geçti |
+| **I2D-4** | `test_svg_syntax_is_valid_xml_and_has_closing_svg_tag` | Üretilen SVG metninin `xml.etree.ElementTree.fromstring` ile geçerli XML yapısında olması ve `</svg>` kapanış etiketine sahip olması | ✅ Geçti |
+| **I2D-5** | `test_poseview_symbology_salt_bridge_pi_stacking_hydrophobic_and_solvent` | Tuz köprüleri (`ASP 102`), $\pi-\pi$ istiflenmesi (`PHE 215`), hidrofobik kirpik yayları (`VAL 213`), çözücü halesi ve radyal yerleşim doğrulaması | ✅ Geçti |
+| **I2D-6** | `test_gui_ligand_diagram_dialog_and_exports` | `ViewerWindow` üzerinden `LigandDiagramDialog` (`QSvgWidget`) açılışı, SVG ve 300 DPI PNG dışa aktarım doğrulaması | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 198 items
+
+tests\test_alignment.py ....................................             [ 18%]
+tests\test_electrostatics.py ........                                    [ 22%]
+tests\test_gui_app.py ....                                               [ 24%]
+tests\test_interaction_2d.py ......                                      [ 27%]
+tests\test_meshing.py ........................................           [ 47%]
+tests\test_pdb_io.py ...................                                 [ 57%]
+tests\test_phase4.py ..............                                      [ 64%]
+tests\test_sasa.py ......                                                [ 67%]
+tests\test_selection.py .................                                [ 75%]
+tests\test_sequence_inspector.py ....                                    [ 77%]
+tests\test_structure.py ........................                         [ 89%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 198 passed in 23.07s =============================
+```
+
+---
+
+## 22. Faz 9: Moleküler Yerleştirme (Docking Pose Viewer — PDBQT & AutoDock Vina Analizcisi)
+
+### 22.1. Biyofiziksel ve Yapısal Temel (`yoda_core/docking_io.py`)
+
+İlaç tasarımı ve sanal tarama (Virtual Screening) iş akışlarında **AutoDock 4**, **AutoDock Vina**, **Smina** ve **GNINA** tarafından üretilen `.pdbqt` çıktı dosyalarını sıfır harici Qt bağımlılığıyla ayrıştıran, kovalent bağlarını algılayan ve reseptör-ligand etkileşimlerini hesaplayan [`yoda_core/docking_io.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/docking_io.py) modülü geliştirilmiştir.
+
+1. **PDBQT Formatı, Kısmi Yükler ve AutoDock Atom Tipleri (`parse_pdbqt_text` / `PDBQTParser`):**
+   - Standart PDB kolonlarına (Atom serisi, atom adı, kalıntı adı, zincir, kalıntı numarası, $X, Y, Z$ koordinatları, doluluk, B-faktörü) ek olarak satır sonundaki **Gasteiger kısmi yükü (`partial_charge: float`)** ve **AutoDock atom tipi (`autodock_type: str`)** ayrıştırılır.
+   - AutoDock spesifik atom tipleri (`A` $\to$ aromatik karbon `C`, `OA` $\to$ H-bağı akseptörü oksijen `O`, `HD` $\to$ polar hidrojen donörü `H`, `NA` $\to$ akseptör azot `N`, `SA` $\to$ akseptör kükürt `S`, `Cl` $\to$ `CL`, `Br` $\to$ `BR` vb.) [`autodock_type_to_element`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/docking_io.py#L72-L91) fonksiyonu ile standart kimyasal elementlere dönüştürülür; böylece hem kovalent yarıçap tabanlı bağ algılama hem de H-bağı analizleri tam doğrulukla çalışır.
+   - Ayrıca [`yoda_core/electrostatics.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/electrostatics.py) içindeki `assign_charges` fonksiyonu, atom sözlüğünde `'partial_charge'` alanı mevcut olduğunda bu gerçek Gasteiger yüklerini doğrudan kullanacak şekilde entegre edilmiştir.
+
+2. **Çoklu Model (`MODEL` / `ENDMDL`) ve Vina Bağlanma Afinitesi ($\Delta G$) Çıkarımı (`DockingPose`):**
+   - Her `MODEL ... ENDMDL` bloğu içindeki `REMARK VINA RESULT:      -9.2      0.000      0.000` satırı düzenli ifadelerle yakalanarak bağlanma serbest enerjisi ($\Delta G$, kcal/mol), RMSD alt sınırı (`rmsd_lb`, Å) ve RMSD üst sınırı (`rmsd_ub`, Å) [`DockingPose`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/docking_io.py#L98-L130) veri sınıfına kaydedilir.
+   - `REMARK VINA RESULT` satırı içermeyen veya `MODEL` etiketi bulunmayan tekil `.pdbqt` dosyalarında ayrıştırıcı hata vermeden güvenli biçimde `affinity = 0.0`, `rmsd_lb = 0.0`, `rmsd_ub = 0.0` varsayılan değerlerini atar.
+
+3. **Burulma Ağacı (`ROOT` / `BRANCH` / `ENDBRANCH`) ve Kovalent Bağ Algılama (`find_pose_bonds`):**
+   - PDBQT dosyalarındaki `BRANCH s1 s2` kayıtlarından dönen bağların atom seri çiftleri çıkarılır ve `PDBParser.find_bonds` mesafe/kovalent yarıçap algoritması ile birleştirilerek eksiksiz kovalent bağ listesi (`pose.bonds`) ve simetrik komşuluk matrisi (`build_bond_matrix`) oluşturulur.
+
+4. **Afinite Renk Skalası ve 3B Çubuk (Stick) Mesh Üretimi (`affinity_to_rgb`, `build_pose_stick_mesh`):**
+   - Pozlar bağlanma enerjilerine göre normalize edilerek en güçlü bağlanan poz ($\Delta G_{\min}$) koyu yeşil `(0.06, 0.65, 0.31)`, orta enerjili poz sarı `(0.95, 0.80, 0.12)` ve en zayıf bağlanan poz ($\Delta G_{\max}$) kırmızı `(0.92, 0.22, 0.22)` olacak şekilde parçalı doğrusal renk gradyanıyla renklendirilir.
+
+---
+
+### 22.2. Arayüz ve 3B Sahne Entegrasyonu (`ViewerWindow` — `app.py`)
+
+1. **`Moleküler Yerleştirme (Docking)` Paneli (`self.grp_docking` & `self.tbl_docking`):**
+   - [`app.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/app.py) içinde sol kontrol paneline `.pdbqt` yükleme (`📂 .pdbqt Yükle`), tüm pozları aynı anda gösterme (`Tümünü Göster`) ve temizleme (`Temizle`) butonları ile 4 sütunlu [`QTableWidget`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/app.py#L2574-L2586) (`Mod #`, `Afinite (kcal/mol)`, `RMSD l.b. (Å)`, `Görünür`) eklendi.
+   - En düşük enerjili (en iyi) poz satırı tabloda otomatik olarak koyu yeşil arka plan (`#14532d`) ve parlak yeşil kalın metin (`#4ade80`) ile vurgulanır.
+2. **Çoklu Poz Karşılaştırma, Otomatik Bağlanma Cebi ve H-Bağı Güncellemesi (`render_docking_poses`):**
+   - Tablodan seçilen veya onay kutusu (`Görünür`) işaretlenen pozlar 3B sahnede yarı-saydam (`opacity=0.8`) ve afinite renk skalasına sahip çubuk (Stick) modelleri olarak eşzamanlı çizilir.
+   - Aktif poz değiştiğinde [`analyze_pose_contacts`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/yoda_core/docking_io.py#L614-L756) üzerinden reseptör proteinin $4.5\text{ \AA}$ komşuluğundaki bağlanma cebi kalıntıları otomatik seçilir ve reseptör-ligand arası hidrojen bağları ($d \le 3.5\text{ \AA}$) 3B sahnede camgöbeği (`#22d3ee`) tüpler olarak güncellenir.
+
+---
+
+### 22.3. Faz 9 Doğrulama ve Test Sonuçları (204 Test, %100 Başarı)
+
+[`tests/test_docking_io.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_docking_io.py) altında oluşturulan 6 kapsamlı birim ve GUI entegrasyon testi ile birlikte toplam **204 test 0 hata ve 0 uyarı ile** geçmektedir:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **DCK-1** | `test_docking_io_has_zero_qt_imports` | `yoda_core/docking_io.py` modülünün AST düzeyinde sıfır Qt (`PySide6`/`PyQt5`) bağımlılığına sahip olduğunun doğrulanması | ✅ Geçti |
+| **DCK-2** | `test_multi_model_pdbqt_parsing_and_vina_affinities` | Çok modelli (`MODEL 1..3`) Vina `.pdbqt` çıktısından poz sayısının, $\Delta G$ değerlerinin (`-9.2`, `-8.7`, `-7.4`), RMSD değerlerinin ve atom sayılarının doğru okunması | ✅ Geçti |
+| **DCK-3** | `test_partial_charge_and_autodock_atom_type_parsing` | `'partial_charge'` (`float`) ve `'autodock_type'` (`'A'`, `'C'`, `'HD'`, `'OA'`, `'NA'`, `'SA'`) alanlarının ve `assign_charges` entegrasyonunun doğrulanması | ✅ Geçti |
+| **DCK-4** | `test_missing_remark_vina_result_defaults_to_zero_affinity` | `REMARK VINA RESULT` satırı olmayan `.pdbqt` dosyalarında ayrıştırıcının çökmeden `affinity = 0.0` ataması | ✅ Geçti |
+| **DCK-5** | `test_branch_bond_perception_and_bond_matrix` | `BRANCH`/`ENDBRANCH` dönen bağları ile `PDBParser.find_bonds` kovalent bağlarının, bağ matrisinin ve afinite renk skalasının doğrulanması | ✅ Geçti |
+| **DCK-6** | `test_gui_docking_pose_viewer_and_pocket_hbonds` | `ViewerWindow` üzerinde `QTableWidget` poz tablosu, en iyi pozun yeşil vurgulanması, `opacity=0.8` 3B poz render'ı, otomatik cep seçimi ve H-bağı güncellemesi | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 204 items
+
+tests\test_alignment.py ....................................             [ 17%]
+tests\test_docking_io.py ......                                          [ 20%]
+tests\test_electrostatics.py ........                                    [ 24%]
+tests\test_gui_app.py ....                                               [ 26%]
+tests\test_interaction_2d.py ......                                      [ 29%]
+tests\test_meshing.py ........................................           [ 49%]
+tests\test_pdb_io.py ...................                                 [ 58%]
+tests\test_phase4.py ..............                                      [ 65%]
+tests\test_sasa.py ......                                                [ 68%]
+tests\test_selection.py .................                                [ 76%]
+tests\test_sequence_inspector.py ....                                    [ 78%]
+tests\test_structure.py ........................                         [ 90%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 204 passed in 20.05s =============================
+```
+
+
+---
+
+## 23. Faz 10: SMILES ile 3B Ligand Üretimi ve Entegrasyonu (`yoda_core/smiles_builder.py` & `app.py`)
+
+**Kapsam:** SMILES 1B kimyasal dizgelerinden 3B konformer üretimi, bağ geometrisi ve sterik engellerin moleküler mekanik kuvvet alanı ile eniyilenmesi, `app.py` arayüz entegrasyonu ve kapsamlı birim testleri.  
+**Bağımlılıklar:** Saf SciPy / NumPy (`scipy.optimize.minimize`, `scipy.sparse.csgraph.shortest_path`), sıfır dış ikili dosya bağımlılığı.
+
+---
+
+### 23.1. Teorik ve Kemoinformatik Mimari (`yoda_core/smiles_builder.py`)
+
+1. **SMILES Sözdizimi Ayrıştırma ve Moleküler Çizge İnşası (`SMILESParser` & `MoleculeGraph`):**
+   - Atom sembolleri (C, N, O, S, P, F, Cl, Br, I), aromatik altkümeler (`c`, `n`, `o`, `s`), bağlar (`-` tekli, `=` ikili, `#` üçlü, `:` aromatik), dallanma yığınları `(...)` ve halka kapanış numaraları (`1-9` ile `%10-%99`) özyinelemeli durum makinesi ile ayrıştırılır.
+   - Köşeli parantezli atomlar (`[nH]`, `[O-]`, `[NH3+]`, `[C@@H]`) için izotop, kiralite, hidrojen sayısı ve biçimsel yük (formal charge) ayrıştırılır.
+   - Valans kurallarına göre eksik hidrojen atomları (`H`) otomatik hesaplanıp grafiğe kovalent bağlarla eklenir (C=4, N=3, O=2, S=2/4/6, P=3/5, Halojenler=1).
+   - Hibritleşme algısı (`sp3`, `sp2`, `sp`) bağ derecelerine göre otomatik etiketlenir.
+
+2. **Halka Algısı (Cycle Perception) ve Geometri Şablonları (`find_small_rings`):**
+   - En küçük halka kümesi (SSSR) BFS döngü tespitiyle 3-8 atomlu halkalar için türetilir.
+   - Düzlemsel 6'lı benzen halkası ($r = 1.40\text{ \AA}$, meta $= 2.425\text{ \AA}$, para $= 2.80\text{ \AA}$), düzlemsel 5'li halka ($r = 1.38\text{ \AA}$, meta $= 2.233\text{ \AA}$) ve sandalye konformasyonlu 6'lı halka ($r = 1.54\text{ \AA}$, meta $= 2.515\text{ \AA}$) şablon mesafeleri tanımlanır.
+
+3. **Mesafe Geometrisi ve Çok Boyutlu Ölçekleme (Distance Geometry & Classical Metric MDS):**
+   - Ağır atomlar için kovalent bağ uzunlukları, 1-3 bağ açıları ve en kısa yol matrisi ($\mathbf{D} \in \mathbb{R}^{M \times M}$) oluşturulur.
+   - Gram çekirdek matrisi $\mathbf{B} = -\frac{1}{2} \mathbf{H} \mathbf{D}^{(2)} \mathbf{H}$ (burada $\mathbf{H} = \mathbf{I} - \frac{1}{M}\mathbf{1}\mathbf{1}^T$) üzerinden özdeğer ayrışımı ($EVD$) yapılarak en büyük 3 özvektör ile başlangıç 3B koordinat matrisi $\mathbf{X}_{\text{heavy}} \in \mathbb{R}^{M \times 3}$ türetilir.
+   - Hidrojen atomları, bağlı oldukları ağır atomun geometrik hibritleşmesine göre (tetrahedral $109.5^\circ$, trigonal düzlemsel $120.0^\circ$, doğrusal $180.0^\circ$) analitik olarak sterik çakışma olmaksızın uzaya yerleştirilir.
+
+4. **Kuvvet Alanı ile Geometri Optimizasyonu (Molecular Mechanics Force Field):**
+   - Potansiyel enerji fonksiyonu:
+     $$E = \sum_{\text{bağlar}} k_b (r - r_0)^2 + \sum_{\text{açılar}} k_a (\theta - \theta_0)^2 + \sum_{\text{vdw}} \left[\left(\frac{\sigma_{ij}}{r_{ij}}\right)^{12} - \left(\frac{\sigma_{ij}}{r_{ij}}\right)^6\right]$$
+   - Vektörize analitik gradyanlar ($\nabla E$) türetilmiş, $1-2$ (bağlı) ve $1-3$ (açı) çiftleri vdW toplamından dışlanarak `scipy.optimize.minimize` (L-BFGS-B algoritması) ile mikrosaniye ölçeğinde küresel ve yerel minimuma yakınsama sağlanmıştır.
+   - Benzen ve aromatik halkalar için düzlemsellik kısıtı ($z \approx 0$) korunur.
+
+5. **Çıktı Biçimlendirmesi (`build_ligand_from_smiles`):**
+   - Üretilen molekül Yoda Studio standart atom sözlük listesine (`list[dict]`) dönüştürülür:
+     `category = 'organic'`, `res_name = 'LIG'`, `is_het = True`, `serial`, `name`, `x, y, z`, `elem`, `bfactor = 20.0`, `chain = 'L'`.
+   - İsteğe bağlı `center` parametresi ile üretilen ligand doğrudan mevcut proteinin merkezine veya bağlanma cebine yerleştirilir.
+
+---
+
+### 23.2. Arayüz Entegrasyonu (`app.py`)
+
+1. **Menü Entegrasyonu:**
+   - `ViewerWindow` menüsüne `Dosya -> SMILES'tan Molekül Ekle...` (`menu_add_smiles`) seçeneği eklendi.
+2. **SMILES Giriş Diyalogu (`SmilesInputDialog`):**
+   - Açılır menü (`QComboBox`) üzerinden önceden tanımlı molekül şablonları sunulur:
+     - **Aspirin:** `CC(=O)Oc1ccccc1C(=O)O`
+     - **Kafein:** `CN1C=NC2=C1C(=O)N(C(=O)N2C)C`
+     - **Parasetamol:** `CC(=O)Nc1ccc(O)cc1`
+     - **İbuprofen:** `CC(C)Cc1ccc(cc1)C(C)C(=O)O`
+     - **ATP:** `NC1=NC=NC2=C1N=CN2C3OC(COP(=O)(O)OP(=O)(O)OP(=O)(O)O)C(O)C3O`
+     - **Benzen:** `c1ccccc1`
+     - **Bütan:** `CCCC`
+   - Kullanıcı formülü değiştirebilir veya özel formül girebilir.
+   - Hatalı formüllerde kullanıcıya nazikçe `SMILESParseError` uyarısı verilir.
+   - Onay kutusu ile "Mevcut Protein Merkezine / Cebi Yakınına Yerleştir" veya "Merkeze Yerleştir" tercihi sunulur.
+3. **Sahne ve Çizim Güncellemesi (`add_smiles_ligand`):**
+   - Üretilen ligand mevcut sahneye eklenir; çakışmayan zincir harfi (`L`, `Z`, vb.) ve benzersiz atom seri numaraları atanır.
+   - Kovalent bağlar `PDBParser.find_bonds` ile yeniden taranır, cetvel ve seçim aralıkları güncellenir, 3B sahne eşzamanlı olarak yeniden çizilir.
+
+---
+
+### 23.3. Faz 10 Doğrulama ve Test Sonuçları (217 Test, %100 Başarı)
+
+[`tests/test_smiles_builder.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_smiles_builder.py) altında oluşturulan 13 kapsamlı birim ve arayüz entegrasyon testi ile birlikte toplam **217 test 0 hata ile** başarıyla tamamlanmıştır:
+
+| Test No | Test Adı | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **SMI-1** | `test_smiles_builder_has_zero_qt_imports` | `yoda_core/smiles_builder.py` modülünün AST düzeyinde sıfır Qt (`PySide6`/`PyQt5`) bağımlılığına sahip olduğunun doğrulanması | ✅ Geçti |
+| **SMI-2** | `test_simple_alkane_butane` | `CCCC` (Bütan) için 4 C, 10 H oluşumu ve $1.54 \pm 0.05\text{ \AA}$ C-C bağ uzunluğunun doğrulanması | ✅ Geçti |
+| **SMI-3** | `test_aromatic_ring_benzene` | `c1ccccc1` (Benzen) için 6 C'nin düzlemsel ($z \approx 0$) ve C-C-C açılarının $120 \pm 2^\circ$ olduğunun test edilmesi | ✅ Geçti |
+| **SMI-4** | `test_force_field_clash_resolution` | Başlangıçta $0.5\text{ \AA}$ çakışık atomların optimizasyon sonrası vdW sınırlarının ($> 2.5\text{ \AA}$) dışına çıktığının doğrulanması | ✅ Geçti |
+| **SMI-5..9** | `test_predefined_molecule_templates` | Aspirin, Kafein, Parasetamol, İbuprofen ve ATP şablonlarının eksiksiz 3B koordinatlarla üretilmesi ve geçerlenmesi | ✅ Geçti |
+| **SMI-10** | `test_ligand_centering_and_placement` | Belirtilen hedef merkeze ligand ağırlık merkezinin hatasız ($< 10^{-4}\text{ \AA}$) yerleştirilmesi | ✅ Geçti |
+| **SMI-11** | `test_invalid_smiles_error_handling` | Hatalı, parantezi kapanmamış veya geçersiz SMILES girdilerinde `SMILESParseError` fırlatılması | ✅ Geçti |
+| **SMI-12** | `test_ring_detection_and_heterocycles` | Naftalin (kondanse 6-6) ve Pirol (5'li azot heterohalkası `[nH]`) halka algısı ve $C_4H_5N$ valans kontrolü | ✅ Geçti |
+| **SMI-13** | `test_smiles_gui_integration_and_dialog` | `ViewerWindow` menü eylemi, `SmilesInputDialog` şablon değişimi, diyalogdan sahneye aktarım ve çoklu ligand ekleme | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 217 items
+
+tests\test_alignment.py ....................................             [ 16%]
+tests\test_docking_io.py ......                                          [ 19%]
+tests\test_electrostatics.py ........                                    [ 23%]
+tests\test_gui_app.py ....                                               [ 24%]
+tests\test_interaction_2d.py ......                                      [ 27%]
+tests\test_meshing.py ........................................           [ 46%]
+tests\test_pdb_io.py ...................                                 [ 54%]
+tests\test_phase4.py ..............                                      [ 61%]
+tests\test_sasa.py ......                                                [ 64%]
+tests\test_selection.py .................                                [ 71%]
+tests\test_sequence_inspector.py ....                                    [ 73%]
+tests\test_smiles_builder.py .............                               [ 79%]
+tests\test_structure.py ........................                         [ 90%]
+tests\test_structure_align.py ...............                            [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 217 passed in 22.60s =============================
+```
+
+
+---
+
+## 24. Faz 11: Yörünge ve Çoklu Model Oynatıcısı (Trajectory & NMR Player) (`yoda_core/trajectory.py` & `app.py`)
+
+**Kapsam:** NMR yapı toplulukları (ensembles) ve Moleküler Dinamik (MD) yörünge karelerinin sabit topoloji ve 3B tensör mimarisiyle işlenmesi, 60 FPS akıcılıkta GPU tepe noktalarının doğrudan bellek içi (in-place) güncellenmesi, tam teşekküllü video oynatıcı denetim çubuğu (`TrajectoryPlayerBar`) ve sıfır aktör sızıntısı güvenceli birim/entegrasyon testleri.  
+**Bağımlılıklar:** VTK / PyVista (`vtkDataArray`, `numpy_to_vtk`), NumPy, SciPy, PySide6 (`QTimer`, `QSlider`, `QPushButton`), sıfır dış kütüphane ek yükü.
+
+---
+
+### 24.1. Teorik ve Matematiksel Mimari (`yoda_core/trajectory.py`)
+
+1. **Sabit Topolojili Koordinat Tensörü:**
+   - Çok modelli bir yapı veya MD yörüngesi yüklendiğinde, her kare için yüz binlerce Python atom nesnesi kopyalamak yerine, topoloji (bağlar, kalıntı kimlikleri, atom adları, ikincil yapılar) tekil bir referans şablonunda sabit tutulur.
+   - Atomik uzaysal koordinatlar 3B tensörde saklanır:
+     $$\mathbf{X} \in \mathbb{R}^{K \times N \times 3}$$
+     Burada $K$ toplam model/kare sayısı, $N$ toplam atom sayısıdır.
+   - `Trajectory` sınıfı hem standart çok modelli PDB dosyalarını (`MODEL ... ENDMDL`) hem de mmCIF (`_atom_site.pdbx_PDB_model_num`) dosyalarını tam otomatik olarak bu tensöre ayrıştırır.
+
+2. **Vektörize $C_\alpha$ RMSD Serisi (`compute_frame_rmsd`):**
+   - Referans kareye ($\text{kare } 0$) göre her bir $k$ karesinin omurga $C_\alpha$ atomları üzerinden mesafesi önceden vektörize olarak hesaplanır:
+     $$\text{RMSD}_k = \sqrt{\frac{1}{M} \sum_{i=1}^M \|\mathbf{x}_{k, i} - \mathbf{x}_{0, i}\|^2}$$
+     Burada $M$ C-alfa atomlarının sayısıdır. NumPy ile $\mathcal{O}(K \cdot M)$ süresinde tek seferde hesaplanır ve oynatma sırasında kullanıcıya gerçek zamanlı olarak sunulur.
+
+3. **İkili (Pairwise) RMSD Matrisi (`compute_pairwise_rmsd`):**
+   - Tüm kare çiftleri arasındaki konformasyonel uzaklık matrisi türetilir:
+     $$\mathbf{D}_{\text{RMSD}} \in \mathbb{R}^{K \times K}, \quad D_{ij} = \text{RMSD}(\text{kare}_i, \text{kare}_j)$$
+     $\mathbf{D}$ matrisi simetriktir ($D_{ij} = D_{ji}$) ve köşegen elemanları kesinlikle sıfırdır ($D_{ii} = 0.0$).
+
+4. **Dönme Yarıçapı ($R_g$) ve Atomik Dalgalanma (RMSF):**
+   - Her karenin kompaktlığını ölçmek için dönme yarıçapı serisi hesaplanır:
+     $$R_{g, k} = \sqrt{\frac{1}{N} \sum_{i=1}^N \|\mathbf{x}_{k, i} - \bar{\mathbf{x}}_k\|^2}$$
+   - Konformasyonel esnekliği ölçmek için her atomun ortalama konuma göre dalgalanması (Root Mean Square Fluctuation) vektörize edilir:
+     $$\text{RMSF}_i = \sqrt{\frac{1}{K} \sum_{k=0}^{K-1} \|\mathbf{x}_{k, i} - \bar{\mathbf{x}}_i\|^2}$$
+
+---
+
+### 24.2. Arayüz ve 60 FPS GPU Doğrudan Nokta Güncellemesi (`app.py`)
+
+1. **Sıfır Bellek Tahsisli In-Place Güncelleme:**
+   - Kare değişimlerinde `rebuild_scene()` veya `add_mesh()` çağırmak sahnedeki tüm aktörleri silip yeniden poligon üretir; bu da saniyede 1–2 kareye (donma/lag) düşmeye yol açar.
+   - Bunun yerine mevcut `self.main_mesh_actor` aktörünün `vtkPolyData` nesnesi doğrudan GPU üzerinde güncellenir:
+     ```python
+     self.main_mesh_actor.GetMapper().GetInput().GetPoints().SetData(vtk_new_points)
+     self.main_mesh_actor.GetMapper().GetInput().Modified()
+     self.plotter.render()
+     ```
+   - VTK veri dizileri (`vtk_new_points`) `_trajectory_vtk_cache` sözlüğünde önbelleğe alınarak oynatma sırasında sıfır bellek tahsisi ve aktör sızıntısı olmaksızın 60 FPS hız sağlanır.
+
+2. **Oynatıcı Kontrol Çubuğu (`TrajectoryPlayerBar`):**
+   - 3B ekranın hemen altına (`right_layout` içine, 3B plotter ile Sequence Inspector arasına) video oynatıcı ergonomisinde şık ve modern bir kontrol çubuğu yerleştirildi:
+     - `⏮ Başa Sar (Rewind):` 0. kareye anında dönüş.
+     - `◀ Önceki Kare:` 1 kare geri adım.
+     - `▶ / ⏸ Oynat / Duraklat (Play / Pause):` Asenkron `QTimer` oynatımı başlatır/durdurur.
+     - `▶ Sonraki Kare:` 1 kare ileri adım.
+     - `⏭ Son Kare (End):` Son kareye anında atlama.
+     - `🔁 Döngü (Loop On/Off):` Son kareye gelindiğinde başa dönme veya durma seçeneği.
+     - `FPS Ayarı (QSlider):` 1 FPS ile 60 FPS arası hız ayarı; `QTimer` aralığı ($1000 / \text{fps}$ ms) dinamik senkronize edilir.
+     - `Zaman Çubuğu (Timeline Scrubber):` `QSlider` ile farenin sürüklendiği kareye anında geçiş.
+     - `Durum ve RMSD Göstergesi:` `Kare: k/K | RMSD: X.XX Å` (veya `Frame: k/K | RMSD: X.XX Å`) şeklinde anlık metrik sunumu.
+
+---
+
+### 24.3. Faz 11 Doğrulama ve Test Sonuçları (224 Test, %100 Başarı)
+
+[`tests/test_trajectory_player.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_trajectory_player.py) altında oluşturulan 7 kapsamlı birim ve arayüz entegrasyon testi ile birlikte projedeki toplam test sayısı **224'e yükselmiş ve tamamı 0 hata ile** başarıyla tamamlanmıştır:
+
+| Test No | Test Fonksiyonu | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **TRJ-1** | `test_trajectory_zero_qt_imports` | `yoda_core/trajectory.py` modülünün AST düzeyinde sıfır Qt (`PySide6`/`PyQt5`) bağımlılığına sahip olduğunun doğrulanması | ✅ Geçti |
+| **TRJ-2** | `test_tensor_parsing_10_models` | 10 modelli NMR PDB yapısının $\mathbf{X} \in \mathbb{R}^{10 \times 13 \times 3}$ koordinat tensörüne, $C_\alpha$ RMSD dizisine ($\text{RMSD}_0 = 0.00\text{ \AA}$) ve $R_g$ dizisine ayrıştırılması | ✅ Geçti |
+| **TRJ-3** | `test_pairwise_rmsd_and_rmsf_math` | Simetrik ikili RMSD matrisi ($\mathbf{D} = \mathbf{D}^T$, $\text{diag}(\mathbf{D}) = \mathbf{0}$) ve atomik esneklik dalgalanması (RMSF $\ge 0$) matematiği | ✅ Geçti |
+| **TRJ-4** | `test_timer_and_loop_behavior` | Play butonu ile sayacın ilerlemesi, son kareye ulaşıldığında döngü modu açıksa 0'a dönmesi, kapalıysa duraklaması, scrubber, rewind/end ve FPS aralık ayarı | ✅ Geçti |
+| **TRJ-5** | `test_no_actor_leak_during_100_frames` | 100 kare kesintisiz oynatıldıktan sonra sahnedeki aktör sayısının kesinlikle değişmediğinin (sıfır sızıntı) doğrulanması | ✅ Geçti |
+| **TRJ-6** | `test_single_model_fallback` | Tek modelli yapılarda oynatıcı denetimlerinin nazikçe devre dışı bırakılması ve çökme yaşanmaması | ✅ Geçti |
+| **TRJ-7** | `test_mmcif_multi_model_trajectory` | mmCIF formatındaki çok modelli yapıların koordinat tensörüne hatasız dönüştürülmesi | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 224 items
+
+tests\test_alignment.py ....................................             [ 16%]
+tests\test_docking_io.py ......                                          [ 18%]
+tests\test_electrostatics.py ........                                    [ 22%]
+tests\test_gui_app.py ....                                               [ 24%]
+tests\test_interaction_2d.py ......                                      [ 26%]
+tests\test_meshing.py ........................................           [ 44%]
+tests\test_pdb_io.py ...................                                 [ 53%]
+tests\test_phase4.py ..............                                      [ 59%]
+tests\test_sasa.py ......                                                [ 62%]
+tests\test_selection.py .................                                [ 69%]
+tests\test_sequence_inspector.py ....                                    [ 71%]
+tests\test_smiles_builder.py .............                               [ 77%]
+tests\test_structure.py ........................                         [ 87%]
+tests\test_structure_align.py ...............                            [ 94%]
+tests\test_trajectory_player.py .......                                  [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 224 passed in 22.15s =============================
+```
+
+---
+
+## 25. Faz 12: Konformasyonel Geçiş ve Morfoloji (Morphing & Interpolation) Motoru (Görev 08)
+
+### 25.1. Mimari ve Matematiksel Temeller (`yoda_core/morphing.py`)
+
+Biyomoleküler sistemlerde ligant bağlanması, allosterik regülasyon ve katalitik döngüler çoğu zaman proteinin iki farklı konformasyonu arasında gerçekleşir (örn. açık inaktif *apo* durum ile kapalı aktif *holo* durum). Yoda Studio Faz 12 kapsamında, iki konformasyon arasında yumuşak, sürekli ve biyofiziksel olarak gerçekçi ara kareler üreten `yoda_core/morphing.py` motoru geliştirilmiştir.
+
+Modül, **kesinlikle Qt bağımlılığı barındırmayan (Zero Qt Imports)** saf Python/NumPy/SciPy mimarisiyle inşa edilmiştir.
+
+```
++-----------------------------------------------------------------------------------+
+|               Konformasyonel Morfoloji ve Geçiş Motoru (Morphing Pipeline)        |
++-----------------------------------------------------------------------------------+
+|  1. Girdi: Yapı A (Apo/Referans) ve Yapı B (Holo/Hedef)                           |
+|       │                                                                           |
+|       ▼                                                                           |
+|  2. Kabsch ile Küresel Ön-Hizalama (Rigid Superposition):                         |
+|       min_{R, t} || B @ R + t - A ||^2   ==>   Global tumble/spin izole edilir    |
+|       │                                                                           |
+|       ▼                                                                           |
+|  3. Atomik Eşleme ve Filtreleme (Identity Key Match & Backbone Filter):           |
+|       key = (chain, resi, icode, name)                                            |
+|       Eşleşen N adet ortak atom (tüm ortak atomlar veya N, CA, C, O omurgası)      |
+|       │                                                                           |
+|       ▼                                                                           |
+|  4. Doğrusal ve Sinüzoidal Yörünge Enterpolasyonu:                                |
+|       t_k = k / (M - 1),  t_k in [0, 1]                                           |
+|       s(t) = 0.5 * [1 - cos(pi * t)] (Sinusoidal Ease-in / Ease-out)              |
+|       r_i(s) = (1 - s(t)) * r_i^(A) + s(t) * r_i^(B)                             |
+|       │                                                                           |
+|       ▼                                                                           |
+|  5. Bağ Boyu Sapması (>%10) ve Çarpışma Rahatlatması (Relaxation):               |
+|       |d_ij - d_0| / d_0 > 0.10  ==>  p_i -= 0.5 * alpha * Delta * u_hat          |
+|       d_nonbonded < 1.20 A       ==>  Sterik itme düzeltmesi                      |
+|       (Uç noktalar t=0.0 ve t=1.0 analitik olarak kesin korunur)                   |
+|       │                                                                           |
+|       ▼                                                                           |
+|  6. Döngü Çevrimi ve Tensör İnşası:                                               |
+|       One-Way (A -> B, M kare) veya Bounce / Salınım (A -> B -> A, 2M - 2 kare)   |
+|       Coords Tensor in R^(K x N x 3) ==> Trajectory & Multi-Model PDB (MODEL/ENDMDL)
++-----------------------------------------------------------------------------------+
+```
+
+#### 1. Kabsch ile Küresel Ön-Hizalama (Rigid Superposition)
+Doğrudan kartezyen enterpolasyon yapıldığında, Yapı B uzayda farklı bir yönelimdeyse protein hareket boyunca dönerek kayar (tumble/spin). Bu durum içsel konformasyonel menteşe hareketlerinin ve domain bükülmelerinin analiz edilmesini imkansız kılar.
+- Bu nedenle morfoloji motorunda Yapı B, `StructuralAligner` (Kabsch) algoritması kullanılarak Yapı A üzerine optimal şekilde oturtulur.
+- Böylece küresel ötelenme ve dönme sıfırlanır, animasyon sadece biyolojik esnekliğe odaklanır.
+
+#### 2. Atomik Eşleme ve Filtreleme (`match_structure_atoms`)
+Farklı PDB kristallerinde eksik kalıntılar, mutasyonlar veya yan zincir elektron yoğunluğu eksiklikleri bulunabilir.
+- `(chain, resi, icode, name)` kimlik demeti ile iki yapıda ortak bulunan atomlar birebir eşleştirilir.
+- Kullanıcı isteğine veya otomatik seçim moduna göre omurga atomları ($N, C_\alpha, C, O$ ve nükleik asit eşlenikleri) filtrelenerek kırılmayan topoloji oluşturulur.
+
+#### 3. Sinüzoidal (Ease-In / Ease-Out) Yumuşatma Pacing'i
+Doğrusal enterpolasyonda hareket aniden başlar ve aniden durur (sabit hız, sonsuz ivme darbesi). Biyofiziksel gerçekçilik için harmonik salınım ve sinüzoidal hız profili entegre edilmiştir:
+$$s(t) = \frac{1}{2} \left[1 - \cos(\pi t)\right]$$
+- $t = 0.0$ için $s(0) = 0.0$ ve $\frac{ds}{dt}\Big|_{0} = 0$ (yumuşak kalkış).
+- $t = 0.5$ için $s(0.5) = 0.5$ (maksimum hız, tam orta simetri noktası).
+- $t = 1.0$ için $s(1) = 1.0$ ve $\frac{ds}{dt}\Big|_{1} = 0$ (yumuşak duruş).
+
+Koordinatlar:
+$$\mathbf{r}_i(s) = (1 - s(t)) \cdot \mathbf{r}_i^{(A)} + s(t) \cdot \mathbf{r}_i^{(B)}$$
+
+#### 4. Kovalent Bağ Boyu Sapması (>%10) ve Çarpışma Rahatlatması (Relaxation)
+Doğrusal veya trigonometrik enterpolasyonda menteşe hareketi yapan kalıntılarda kovalent bağ boyları yapay olarak kısalabilir veya atomlar birbirinin içinden geçebilir:
+- Her ara karede kovalent bağların anlık mesafesi $d = \|\mathbf{p}_i - \mathbf{p}_j\|$ ile hedef denge boyu $d_0$ karşılaştırılır.
+- Bağıl gerilim $\frac{|d - d_0|}{d_0} > 0.10$ (>%10) ise yerel itme-çekme düzeltmesi uygulanır:
+  $$\mathbf{p}_i \leftarrow \mathbf{p}_i - \frac{1}{2} \alpha (d - d_0) \hat{\mathbf{u}}$$
+  $$\mathbf{p}_j \leftarrow \mathbf{p}_j + \frac{1}{2} \alpha (d - d_0) \hat{\mathbf{u}}$$
+- Non-bonded atomlar arasında $1.20\text{ \AA}$ altındaki sterik çakışmalar itme kuvvetiyle giderilir.
+- $t=0.0$ ve $t=1.0$ uç noktaları kesin analitik orijinal koordinatları korur.
+
+---
+
+### 25.2. Arayüz ve Dışa Aktarma Entegrasyonu (`app.py`)
+
+1. **Morph Sihirbazı Diyalogu (`MorphDialog`):**
+   - **Yapı A ve Yapı B Seçimi:** PDB kodu (RCSB önbellekli `FetchWorker`), yerel `.pdb` / `.cif` dosyası veya "📌 Aktif Görüntüleyici Yapısını Kullan" butonu ile anında yükleme.
+   - **Parametre Denetimleri:**
+     - Ara kare sayısı: $5$ ile $120$ arası (varsayılan: 30 kare).
+     - Döngü tipi: `Tek Yön (A → B)` veya `Gidiş-Dönüş Salınım (A → B → A)`.
+     - Yumuşatma / Pacing: `Sinüzoidal (Ease-in / Ease-out)` veya `Doğrusal`.
+     - Atom eşleme: `Otomatik (Tüm Ortak)` veya `Sadece Omurga (N, CA, C, O)`.
+     - Küresel ön-hizalama ve bağ rahatlatması onay kutuları.
+   - **Metrik Özeti:** Eşleşen atom sayısı, uç noktalar arası RMSD ($\text{\AA}$) ve rahatlatma durumu anlık raporlanır.
+   - **3B Sahnede Önizleme:** Üretilen yörünge doğrudan `ViewerWindow` sahnesine aktarılır ve oynatıcı otomatik başlatılır.
+   - **Çok Modelli PDB Dışa Aktarma:** Üretilen tüm kareler standart PDB `MODEL 1 ... ENDMDL`, `MODEL 2 ... ENDMDL` blokları halinde diske kaydedilir.
+
+2. **Görüntüleyici ve Oynatıcı Entegrasyonu:**
+   - `ViewerWindow` menüsüne `Dosya -> 🌀 Konformasyonel Geçiş (Morphing)...` eylemi eklendi.
+   - `TrajectoryPlayerBar` kontrol çubuğuna doğrudan açılış sağlayan `🌀 Morph` butonu entegre edildi.
+   - `StructuralAlignmentWindow` içerisine yapısal hizalama tamamlandığında aktifleşen `🌀 Konformasyonel Geçiş (Morphing)...` butonu eklenerek iki pencere birbirine köprülendi.
+
+---
+
+### 25.3. Faz 12 Doğrulama ve Test Sonuçları (235 Test, %100 Başarı)
+
+[`tests/test_morphing.py`](file:///c:/Users/akere/Downloads/Yazilim_ve_Kod_Projeleri/Yoda%20Studio/tests/test_morphing.py) altında oluşturulan 11 kapsamlı birim ve arayüz entegrasyon testi ile birlikte projedeki toplam test sayısı **235'e yükselmiş ve tamamı 0 hata ile** başarıyla tamamlanmıştır:
+
+| Test No | Test Fonksiyonu | Kapsam ve Doğrulama Kriteri | Sonuç |
+| :--- | :--- | :--- | :--- |
+| **MRF-1** | `test_morphing_zero_qt_imports` | `yoda_core/morphing.py` modülünün AST düzeyinde sıfır Qt (`PySide6`/`PyQt5`) bağımlılığına sahip olduğunun doğrulanması | ✅ Geçti |
+| **MRF-2** | `test_endpoint_verification` | $t = 0.0$ kare koordinatlarının Yapı A ile, $t = 1.0$ kare koordinatlarının Yapı B ile $\le 10^{-5}\text{ \AA}$ toleransla birebir eşleştiğinin doğrulanması | ✅ Geçti |
+| **MRF-3** | `test_symmetry_at_half_time` | $t = 0.5$ anındaki ara koordinatların iki yapının tam geometrik orta noktası $(\mathbf{A} + \mathbf{B}) / 2$ olduğunun hem doğrusal hem sinüzoidal modda doğrulanması | ✅ Geçti |
+| **MRF-4** | `test_pdb_output_models_and_endmdl` | Üretilen çok modelli PDB metninde $M$ adet `MODEL` ve $M$ adet `ENDMDL` kaydının bulunduğunun ve model numaralarının arttığının doğrulanması | ✅ Geçti |
+| **MRF-5** | `test_sinusoidal_easing_pacing` | Sinüzoidal hız yumuşatmasında başlangıç ivmelenmesinin ($\Delta r_0$) doğrusal adımdan belirgin derecede küçük olduğunun (Ease-in), ortada ise hızlandığının doğrulanması | ✅ Geçti |
+| **MRF-6** | `test_rigid_pre_alignment_cancels_tumble` | Yapı B'ye uygulanan keyfi $50\text{ \AA}$ ve $43^\circ$ katı cisim dönme/ötelemesinin Kabsch ön-hizalaması ile sıfırlanıp morfolojinin saf içsel harekete indirgendiğinin doğrulanması | ✅ Geçti |
+| **MRF-7** | `test_bond_length_relaxation` | %10'un üzerinde gerilim oluşan kovalent bağlarda itme-çekme rahatlatmasının bağ boyunu denge mesafesine başarıyla yaklaştırdığının doğrulanması | ✅ Geçti |
+| **MRF-8** | `test_loop_mode_bounce` | Salınım (`bounce`) modunda $2M - 2$ adet kare üretildiğinin ve ilk kare ile son karenin periyodik olarak kapandığının doğrulanması | ✅ Geçti |
+| **MRF-9** | `test_backbone_filtering_and_atom_matching` | Yan zincirleri veya atom sayıları farklı yapılarda omurga ($N, C_\alpha, C, O$) atomlarının hatasız izole edilip eşleştiğinin doğrulanması | ✅ Geçti |
+| **MRF-10** | `test_trajectory_tensor_methods` | Üretilen `Trajectory` nesnesinin $\mathbf{X} \in \mathbb{R}^{K \times N \times 3}$ koordinat tensörü, $\text{RMSD}_k$ dizisi ve `get_frame_atoms()` fonksiyonlarıyla tam entegrasyonu | ✅ Geçti |
+| **MRF-11** | `test_morph_dialog_workflow` | `MorphDialog` arayüzünün başlatılması, ayar değişimleri, yörünge üretimi, çok modelli PDB kaydı ve `ViewerWindow` 3B sahnesine yükleme döngüsünün tam entegrasyonu | ✅ Geçti |
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.7.0
+rootdir: C:\Users\akere\Downloads\Yazilim_ve_Kod_Projeleri\Yoda Studio
+plugins: anyio-3.7.1
+collected 235 items
+
+tests\test_alignment.py ....................................             [ 15%]
+tests\test_docking_io.py ......                                          [ 17%]
+tests\test_electrostatics.py ........                                    [ 21%]
+tests\test_gui_app.py ....                                               [ 22%]
+tests\test_interaction_2d.py ......                                      [ 25%]
+tests\test_meshing.py ........................................           [ 42%]
+tests\test_morphing.py ...........                                       [ 47%]
+tests\test_pdb_io.py ...................                                 [ 55%]
+tests\test_phase4.py ..............                                      [ 61%]
+tests\test_sasa.py ......                                                [ 63%]
+tests\test_selection.py .................                                [ 71%]
+tests\test_sequence_inspector.py ....                                    [ 72%]
+tests\test_smiles_builder.py .............                               [ 78%]
+tests\test_structure.py ........................                         [ 88%]
+tests\test_structure_align.py ...............                            [ 94%]
+tests\test_trajectory_player.py .......                                  [ 97%]
+tests\test_yoda_core.py .....                                            [100%]
+
+============================ 235 passed in 23.56s =============================
+```

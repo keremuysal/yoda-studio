@@ -15,14 +15,6 @@ from yoda_core.meshing import (
 )
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    inst = QApplication.instance()
-    if inst is None:
-        inst = QApplication(sys.argv)
-    return inst
-
-
 def test_basic_charge_potential_na_and_cl():
     """1. Temel Yük Testi: NA+ etrafında phi > 0, CL- etrafında phi < 0."""
     # Sphere of surface points around origin at radius 2.0 A

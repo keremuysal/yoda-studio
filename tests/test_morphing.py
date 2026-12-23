@@ -290,16 +290,6 @@ def test_trajectory_tensor_methods():
     assert frame_5_atoms[0]['model'] == 6
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    import sys
-    from PySide6.QtWidgets import QApplication
-    inst = QApplication.instance()
-    if inst is None:
-        inst = QApplication(sys.argv)
-    return inst
-
-
 def test_morph_dialog_workflow(qapp, tmp_path):
     """Test MorphDialog GUI controls, trajectory generation, and multi-model PDB export."""
     from app import MorphDialog, HomeWindow

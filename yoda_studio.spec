@@ -29,6 +29,7 @@ hiddenimports = [
     'PySide6.QtSvgWidgets',
 ]
 hiddenimports += collect_submodules('yoda_core')
+hiddenimports += collect_submodules('yoda_ui')
 
 a = Analysis(
     ['app.py'],

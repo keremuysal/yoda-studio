@@ -11,6 +11,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .constants import ELEMENTS, WATER_RESIDUES
+from .geometry.primitives import _cached_fibonacci_sphere, fibonacci_sphere as _geom_fibonacci_sphere
 
 # Water molecule probe radius in Angstroms (Shrake & Rupley, 1973)
 PROBE_RADIUS: float = 1.4
@@ -64,26 +65,9 @@ RSA_BINS = [
 ]
 
 
-@lru_cache(maxsize=16)
-def _cached_fibonacci_sphere(n_points: int) -> np.ndarray:
-    """Internal cached builder for unit-sphere Fibonacci lattice points."""
-    if n_points <= 0:
-        raise ValueError("n_points must be a positive integer")
-    idx = np.arange(n_points, dtype=np.float64)
-    golden_angle = np.pi * (3.0 - np.sqrt(5.0))
-    y = 1.0 - 2.0 * (idx + 0.5) / float(n_points)
-    radius = np.sqrt(np.clip(1.0 - y * y, 0.0, 1.0))
-    theta = golden_angle * idx
-    x = radius * np.cos(theta)
-    z = radius * np.sin(theta)
-    pts = np.column_stack((x, y, z))
-    pts.setflags(write=False)
-    return pts
-
-
 def fibonacci_sphere(n_points: int = DEFAULT_N_POINTS) -> np.ndarray:
     """Return ``(n_points, 3)`` uniformly distributed unit vectors on the sphere."""
-    return _cached_fibonacci_sphere(int(n_points)).copy()
+    return _geom_fibonacci_sphere(int(n_points))
 
 
 def classify_rsa(rsa: float) -> str:

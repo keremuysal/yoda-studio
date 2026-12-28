@@ -602,3 +602,95 @@ def parse_structure_text(text, filename_hint="", model=None):
     if looks_cif and not text.lstrip().startswith(('ATOM', 'HETATM', 'HEADER', 'REMARK', 'MODEL')):
         return parse_mmcif_text(text, model=model)
     return PDBParser.parse_with_report(text, model=model)
+
+
+def _cif_quote(val) -> str:
+    """Format a single mmCIF token, quoting if whitespace or reserved characters appear."""
+    s = str(val).strip() if val is not None else ""
+    if not s:
+        return "?"
+    needs_quote = (
+        any(ch.isspace() for ch in s)
+        or s[0] in ("'", '"', "_", "#", "$", "[", "]", ";")
+        or ("'" in s)
+        or ('"' in s)
+    )
+    if not needs_quote:
+        return s
+    if "'" not in s:
+        return f"'{s}'"
+    if '"' not in s:
+        return f'"{s}"'
+    return "'" + s.replace("'", "") + "'"
+
+
+def format_mmcif(atoms: list[dict], entry_id: str = "YODA") -> str:
+    """Serialize atoms to mmCIF text without column-width limits.
+
+    Supports >99,999 atoms and multi-character chain identifiers without
+    truncation or overflow, and round-trips through ``parse_mmcif_text``.
+    """
+    eid = re.sub(r"\s+", "_", (entry_id or "YODA").strip()) or "YODA"
+    out = [
+        f"data_{eid}",
+        "#",
+        f"_entry.id {eid}",
+        "#",
+        "loop_",
+        "_atom_site.group_PDB",
+        "_atom_site.id",
+        "_atom_site.type_symbol",
+        "_atom_site.label_atom_id",
+        "_atom_site.label_alt_id",
+        "_atom_site.label_comp_id",
+        "_atom_site.label_asym_id",
+        "_atom_site.label_entity_id",
+        "_atom_site.label_seq_id",
+        "_atom_site.pdbx_PDB_ins_code",
+        "_atom_site.Cartn_x",
+        "_atom_site.Cartn_y",
+        "_atom_site.Cartn_z",
+        "_atom_site.occupancy",
+        "_atom_site.B_iso_or_equiv",
+        "_atom_site.auth_seq_id",
+        "_atom_site.auth_comp_id",
+        "_atom_site.auth_asym_id",
+        "_atom_site.auth_atom_id",
+        "_atom_site.pdbx_PDB_model_num",
+    ]
+    for k, a in enumerate(atoms, 1):
+        group = "HETATM" if a.get("is_het") else "ATOM"
+        raw_serial = a.get("serial")
+        try:
+            serial = int(raw_serial) if raw_serial is not None else k
+        except (TypeError, ValueError):
+            serial = k
+        if serial <= 0:
+            serial = k
+        elem = (a.get("elem") or "").strip().upper()
+        if not elem or elem == "DEFAULT":
+            elem = "X"
+        name = _cif_quote(a.get("name") or elem)
+        res_name = _cif_quote(a.get("res_name") or "UNK")
+        chain = _cif_quote((a.get("chain") or "A").strip() or "A")
+        try:
+            resi = int(a.get("resi", 1))
+        except (TypeError, ValueError):
+            resi = 1
+        icode = (a.get("icode") or "").strip() or "?"
+        x = float(a.get("x", 0.0))
+        y = float(a.get("y", 0.0))
+        z = float(a.get("z", 0.0))
+        occ = float(a.get("occupancy", 1.0))
+        bfac = float(a.get("bfactor", 0.0))
+        try:
+            model_num = int(a.get("model", 1))
+        except (TypeError, ValueError):
+            model_num = 1
+        out.append(
+            f"{group} {serial} {elem} {name} . {res_name} {chain} 1 {resi} {icode} "
+            f"{x:.3f} {y:.3f} {z:.3f} {occ:.2f} {bfac:.2f} "
+            f"{resi} {res_name} {chain} {name} {model_num}"
+        )
+    out.append("#")
+    return "\n".join(out) + "\n"

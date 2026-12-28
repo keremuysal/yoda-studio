@@ -28,9 +28,11 @@ from .io.mmcif import (  # noqa: F401
     _read_cif_category,
     _single_pass_cif_dispatch,
     _tok_val,
+    format_mmcif,
     parse_mmcif_text,
     parse_structure_text,
 )
+from .io.sdf import format_sdf  # noqa: F401
 from .geometry.primitives import (  # noqa: F401
     _dihedral_deg,
     compute_angle,
@@ -63,6 +65,8 @@ __all__ = [
     "parse_mmcif_text",
     "parse_structure_text",
     "format_pdb",
+    "format_mmcif",
+    "format_sdf",
     "chain_sequences",
     "classify_residue_physicochemical",
     "extract_chain_residues",

@@ -28,6 +28,10 @@ class TrajectoryController:
         v.player_bar.btn_end.setEnabled(has_traj)
         v.player_bar.btn_loop.setEnabled(has_traj)
         v.player_bar.slider_fps.setEnabled(has_traj)
+        if hasattr(v.player_bar, 'btn_analyze'):
+            v.player_bar.btn_analyze.setEnabled(has_traj)
+        if hasattr(v.player_bar, 'btn_export_anim'):
+            v.player_bar.btn_export_anim.setEnabled(has_traj)
 
         if has_traj:
             n = v.trajectory.n_frames
@@ -275,6 +279,9 @@ class TrajectoryController:
         if v.ruler_selected_atoms:
             v.update_ruler_display()
             v.render_ruler()
+
+        if hasattr(v, 'scene_controller'):
+            v.scene_controller.apply_z_clipping(render=False)
 
         if (
             v.highlight_actor is not None

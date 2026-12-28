@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pyvista as pv
+from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.util.numpy_support import numpy_to_vtk
 
 from yoda_core.constants import CHAIN_COLORS, ELEMENTS, PLDDT_BINS
@@ -214,10 +215,18 @@ class SceneController:
             v._trajectory_vtk_cache.clear()
         if v.main_mesh_actor is not None:
             try:
+                mapper = v.main_mesh_actor.GetMapper()
+                if mapper is not None:
+                    mapper.RemoveAllClippingPlanes()
+            except Exception:
+                pass
+            try:
                 v.plotter.remove_actor(v.main_mesh_actor)
             except Exception:
                 pass
             v.main_mesh_actor = None
+        if hasattr(v, '_clipping_planes'):
+            v._clipping_planes.clear()
         if v.silhouette_actor is not None:
             try:
                 v.plotter.remove_actor(v.silhouette_actor)
@@ -257,6 +266,7 @@ class SceneController:
 
         v.current_mesh_result = res
         v.current_mesh = None
+        mesh_opacity = (v.slider_opacity.value() / 100.0) if hasattr(v, 'slider_opacity') else 1.0
         if res is not None:
             v.current_centroid = res.centroid
 
@@ -266,7 +276,7 @@ class SceneController:
                     'cmap': ['#ef4444', '#ffffff', '#3b82f6'],
                     'clim': [-10.0, 10.0],
                     'show_edges': False,
-                    'opacity': 1.0,
+                    'opacity': mesh_opacity,
                     'show_scalar_bar': False,
                 }
             else:
@@ -274,7 +284,7 @@ class SceneController:
                     'scalars': "RGB",
                     'rgb': True,
                     'show_edges': False,
-                    'opacity': 1.0,
+                    'opacity': mesh_opacity,
                 }
             if s_mode == 0:
                 mesh_kwargs.update({
@@ -400,10 +410,84 @@ class SceneController:
             v.render_ruler()
         if v.docking_poses:
             v.render_docking_poses(render=False)
+        self.apply_z_clipping(render=False)
+        if hasattr(v, 'chk_ortho'):
+            self.set_camera_projection(v.chk_ortho.isChecked(), render=False)
         if reset_camera:
             v.plotter.reset_camera()
         v.plotter.render()
         v.refresh_overview()
+
+    def set_mesh_opacity(self, opacity: float, render: bool = True):
+        """Set main mesh / surface opacity in [0.05, 1.0] without rebuilding geometry."""
+        v = self.v
+        val = max(0.05, min(1.0, float(opacity)))
+        if v.main_mesh_actor is not None:
+            try:
+                v.main_mesh_actor.GetProperty().SetOpacity(val)
+            except Exception:
+                pass
+        if render:
+            v.plotter.render()
+
+    def apply_z_clipping(self, render: bool = True):
+        """Apply front/back Z-clipping planes (slabbing) to the main mesh mapper without actor leaks."""
+        v = self.v
+        if not hasattr(v, '_clipping_planes'):
+            v._clipping_planes = []
+        v._clipping_planes.clear()
+        if v.main_mesh_actor is None:
+            return
+        mapper = v.main_mesh_actor.GetMapper()
+        if mapper is None:
+            return
+        mapper.RemoveAllClippingPlanes()
+
+        near_pct = v.slider_clip_near.value() if hasattr(v, 'slider_clip_near') else 0
+        far_pct = v.slider_clip_far.value() if hasattr(v, 'slider_clip_far') else 100
+        if near_pct <= 0 and far_pct >= 100:
+            if render:
+                v.plotter.render()
+            return
+
+        bounds = v.main_mesh_actor.GetBounds()
+        if not bounds or len(bounds) < 6:
+            return
+        z_min, z_max = float(bounds[4]), float(bounds[5])
+        span = max(1e-3, z_max - z_min)
+        n_frac = max(0.0, min(0.98, near_pct / 100.0))
+        f_frac = max(n_frac + 0.02, min(1.0, far_pct / 100.0))
+        z_near = z_min + n_frac * span
+        z_far = z_min + f_frac * span
+
+        if near_pct > 0:
+            p_near = vtkPlane()
+            p_near.SetOrigin(0.0, 0.0, z_near)
+            p_near.SetNormal(0.0, 0.0, 1.0)
+            mapper.AddClippingPlane(p_near)
+            v._clipping_planes.append(p_near)
+        if far_pct < 100:
+            p_far = vtkPlane()
+            p_far.SetOrigin(0.0, 0.0, z_far)
+            p_far.SetNormal(0.0, 0.0, -1.0)
+            mapper.AddClippingPlane(p_far)
+            v._clipping_planes.append(p_far)
+
+        if render:
+            v.plotter.render()
+
+    def set_camera_projection(self, orthographic: bool, render: bool = True):
+        """Switch between Orthographic (parallel) and Perspective camera projection."""
+        v = self.v
+        try:
+            if orthographic:
+                v.plotter.enable_parallel_projection()
+            else:
+                v.plotter.disable_parallel_projection()
+        except Exception:
+            pass
+        if render:
+            v.plotter.render()
 
     def rebuild_scene(self, async_build: bool = False):
         v = self.v

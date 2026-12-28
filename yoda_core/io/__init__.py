@@ -1,4 +1,4 @@
-"""VTK-free structure I/O parsers and writers (PDB & mmCIF) for Yoda Studio."""
+"""VTK-free structure I/O parsers and writers (PDB, mmCIF & SDF) for Yoda Studio."""
 from .pdb import (  # noqa: F401
     PDBParser,
     ParseReport,
@@ -12,9 +12,11 @@ from .mmcif import (  # noqa: F401
     _cif_val,
     _read_cif_category,
     _single_pass_cif_dispatch,
+    format_mmcif,
     parse_mmcif_text,
     parse_structure_text,
 )
+from .sdf import format_sdf  # noqa: F401
 
 __all__ = [
     "ParseReport",
@@ -23,6 +25,8 @@ __all__ = [
     "assign_ss_from_ranges",
     "assign_ss_from_ca",
     "format_pdb",
+    "format_mmcif",
+    "format_sdf",
     "parse_mmcif_text",
     "parse_structure_text",
 ]

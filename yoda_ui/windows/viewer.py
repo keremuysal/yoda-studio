@@ -28,6 +28,7 @@ from yoda_core.trajectory import Trajectory
 from ..dialogs.ligand_diagram import LigandDiagramDialog
 from ..dialogs.morph_dialog import MorphDialog
 from ..dialogs.smiles_input import SmilesInputDialog
+from ..dialogs.trajectory_analysis import TrajectoryAnalysisDialog
 from ..i18n import TRANSLATIONS
 from ..viewer import (
     DockingController,
@@ -96,7 +97,9 @@ class ViewerWindow(BaseAppWindow):
         self.interactions_actor = None
         self.interactions_actors = []
         self.ruler_actors = []
+        self.ruler_label_actors = []
         self.ruler_selected_atoms = []
+        self._clipping_planes = []
 
         # Molecular Docking Pose Viewer state
         self.docking_poses: list[DockingPose] = []
@@ -412,6 +415,34 @@ class ViewerWindow(BaseAppWindow):
         self.spin_smooth, self.slider_smooth = QSpinBox(), QSlider(Qt.Horizontal)
         add_slider(self.lbl_smooth, self.spin_smooth, self.slider_smooth, 0, 40, 6)
 
+        self.lbl_opacity = QLabel()
+        self.slider_opacity = QSlider(Qt.Horizontal)
+        self.slider_opacity.setRange(10, 100)
+        self.slider_opacity.setValue(100)
+        self.slider_opacity.valueChanged.connect(self.on_opacity_changed)
+        lay_settings.addWidget(self.lbl_opacity)
+        lay_settings.addWidget(self.slider_opacity)
+
+        self.lbl_clip_near = QLabel()
+        self.slider_clip_near = QSlider(Qt.Horizontal)
+        self.slider_clip_near.setRange(0, 95)
+        self.slider_clip_near.setValue(0)
+        self.slider_clip_near.valueChanged.connect(self.on_clipping_changed)
+        lay_settings.addWidget(self.lbl_clip_near)
+        lay_settings.addWidget(self.slider_clip_near)
+
+        self.lbl_clip_far = QLabel()
+        self.slider_clip_far = QSlider(Qt.Horizontal)
+        self.slider_clip_far.setRange(5, 100)
+        self.slider_clip_far.setValue(100)
+        self.slider_clip_far.valueChanged.connect(self.on_clipping_changed)
+        lay_settings.addWidget(self.lbl_clip_far)
+        lay_settings.addWidget(self.slider_clip_far)
+
+        self.chk_ortho = QCheckBox()
+        self.chk_ortho.stateChanged.connect(self.on_camera_projection_toggled)
+        lay_settings.addWidget(self.chk_ortho)
+
         self.chk_autorotate = QCheckBox()
         self.chk_autorotate.stateChanged.connect(self.toggle_autorotate)
         lay_settings.addWidget(self.chk_autorotate)
@@ -436,6 +467,12 @@ class ViewerWindow(BaseAppWindow):
         self.btn_ray_png = QPushButton()
         self.btn_ray_png.clicked.connect(self.export_image)
         lay_exp.addWidget(self.btn_ray_png)
+        self.btn_export_struct = QPushButton()
+        self.btn_export_struct.clicked.connect(lambda: self.export_structure(selection_only=False))
+        lay_exp.addWidget(self.btn_export_struct)
+        self.btn_export_sel = QPushButton()
+        self.btn_export_sel.clicked.connect(lambda: self.export_structure(selection_only=True))
+        lay_exp.addWidget(self.btn_export_sel)
         lay_tab_render.addWidget(self.grp_exp)
         lay_tab_render.addStretch()
 
@@ -1074,6 +1111,12 @@ class ViewerWindow(BaseAppWindow):
         self.btn_obj.setText(self.t('btn_obj'))
         self.btn_ply.setText(self.t('btn_ply'))
         self.btn_ray_png.setText(self.t('btn_png'))
+        self.btn_export_struct.setText(self.t('btn_export_structure'))
+        self.btn_export_sel.setText(self.t('btn_export_selection'))
+        self.lbl_opacity.setText(self.t('lbl_opacity'))
+        self.lbl_clip_near.setText(self.t('lbl_clip_near'))
+        self.lbl_clip_far.setText(self.t('lbl_clip_far'))
+        self.chk_ortho.setText(self.t('chk_ortho'))
         if hasattr(self, 'seq_inspector') and self.seq_inspector is not None:
             self.seq_inspector.update_language(self.lang)
         if hasattr(self, 'player_bar') and self.player_bar is not None:
@@ -1748,6 +1791,33 @@ class ViewerWindow(BaseAppWindow):
 
     def export_image(self):
         return self.export_controller.export_image()
+
+    def export_structure(self, fmt: str | None = None, selection_only: bool = False, path: str | None = None):
+        return self.export_controller.export_structure(fmt=fmt, selection_only=selection_only, path=path)
+
+    def export_animation(self, path: str | None = None, fps: int | None = None):
+        return self.export_controller.export_animation(path=path, fps=fps)
+
+    # 3D Visualization Controls (Opacity, Z-Clipping, Camera Projection)
+    def on_opacity_changed(self, value: int):
+        return self.scene_controller.set_mesh_opacity(value / 100.0)
+
+    def on_clipping_changed(self, *_):
+        return self.scene_controller.apply_z_clipping()
+
+    def on_camera_projection_toggled(self, *_):
+        return self.scene_controller.set_camera_projection(self.chk_ortho.isChecked())
+
+    # Trajectory Analysis Dialog
+    def open_trajectory_analysis(self):
+        if self.trajectory is None or self.trajectory.n_frames <= 1:
+            QMessageBox.warning(self, self.t('dlg_error'), self.t('err_no_trajectory'))
+            return None
+        dlg = TrajectoryAnalysisDialog(self.trajectory, lang=self.lang, parent=self)
+        dlg.frame_selected.connect(self.set_trajectory_frame)
+        self._last_traj_analysis_dialog = dlg
+        dlg.show()
+        return dlg
 
     # TrajectoryController
     def update_trajectory_ui_state(self):

@@ -112,6 +112,18 @@ class TrajectoryPlayerBar(QWidget):
         self.btn_morph.clicked.connect(self.viewer.open_morph_dialog)
         row_ctrl.addWidget(self.btn_morph)
 
+        self.btn_analyze = QPushButton("📊 Analyze")
+        self.btn_analyze.setToolTip("Trajectory Analysis (RMSD / Rg / RMSF / Pairwise)")
+        self.btn_analyze.setEnabled(False)
+        self.btn_analyze.clicked.connect(self.viewer.open_trajectory_analysis)
+        row_ctrl.addWidget(self.btn_analyze)
+
+        self.btn_export_anim = QPushButton("🎞️ GIF/MP4")
+        self.btn_export_anim.setToolTip("Export Trajectory Animation (GIF / MP4)")
+        self.btn_export_anim.setEnabled(False)
+        self.btn_export_anim.clicked.connect(lambda: self.viewer.export_animation())
+        row_ctrl.addWidget(self.btn_export_anim)
+
         row_ctrl.addStretch()
 
         self.setStyleSheet("""

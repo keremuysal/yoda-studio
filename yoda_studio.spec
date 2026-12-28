@@ -25,6 +25,7 @@ hiddenimports = [
     'PIL.Image',
     'requests',
     'PySide6.QtOpenGLWidgets',
+    'PySide6.QtPrintSupport',
     'PySide6.QtSvg',
     'PySide6.QtSvgWidgets',
 ]

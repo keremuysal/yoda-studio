@@ -1,9 +1,12 @@
 """Biophysical Structure & Pocket Report HTML builder and async dialog controller."""
 from __future__ import annotations
 
+import csv
 import html as _html
+from PySide6.QtGui import QTextDocument
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
+    QDialog, QFileDialog, QHBoxLayout, QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
 )
 
 from yoda_core.sasa import compute_sasa as _core_compute_sasa
@@ -179,6 +182,82 @@ class StructureReportBuilder:
             interactions=inter_info,
         )
 
+    def build_structure_report_csv_rows(self) -> list[list[str]]:
+        v = self.v
+        sasa_info = v.get_cached_sasa(v.atoms)
+        inter_info = v.get_cached_interactions(v.atoms)
+        info = analyze_structure(v.atoms, v.bonds, interactions=inter_info, sasa=sasa_info)
+        rows = [
+            ["Metric", "Value"],
+            ["Label", (v.last_load_info or {}).get("label", "Structure")],
+            ["Total Atoms", str(info["n_atoms"])],
+            ["Covalent Bonds", str(info["n_bonds"])],
+            ["Chains", ",".join(info["chains"])],
+            ["Radius of Gyration (A)", f"{info['radius_of_gyration']:.3f}"],
+            ["Mean B-Factor", f"{info['mean_bfactor']:.2f}"],
+            ["Helix Residues", str(info["ss_counts"]["H"])],
+            ["Sheet Residues", str(info["ss_counts"]["E"])],
+            ["Coil Residues", str(info["ss_counts"]["C"])],
+            ["Total SASA (A^2)", f"{sasa_info['total_sasa']:.2f}"],
+            ["Polar SASA (A^2)", f"{sasa_info['polar_sasa']:.2f}"],
+            ["Apolar SASA (A^2)", f"{sasa_info['apolar_sasa']:.2f}"],
+            ["Disulfide Bridges", str(len(inter_info.get("disulfide_bridges", [])))],
+            ["Salt Bridges", str(len(inter_info.get("salt_bridges", [])))],
+            ["Hydrogen Bonds", str(len(inter_info.get("hydrogen_bonds", [])))],
+        ]
+        return rows
+
+    def export_report_html(self, html_text: str, path: str | None = None) -> bool:
+        v = self.v
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(v, v.t('btn_export_html'), "structure_report.html", "HTML (*.html)")
+        if not path:
+            return False
+        try:
+            doc = f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Yoda Studio Report</title></head><body style='background:#0d1117;color:#e2e8f0;font-family:sans-serif;padding:20px;'>{html_text}</body></html>"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(doc)
+            return True
+        except OSError as exc:
+            QMessageBox.critical(v, v.t('dlg_error'), str(exc))
+            return False
+
+    def export_report_csv(self, path: str | None = None) -> bool:
+        v = self.v
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(v, v.t('btn_export_csv'), "structure_report.csv", "CSV (*.csv)")
+        if not path:
+            return False
+        try:
+            rows = self.build_structure_report_csv_rows()
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                csv.writer(f).writerows(rows)
+            return True
+        except OSError as exc:
+            QMessageBox.critical(v, v.t('dlg_error'), str(exc))
+            return False
+
+    def export_report_pdf(self, html_text: str, path: str | None = None) -> bool:
+        v = self.v
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(v, v.t('btn_export_pdf'), "structure_report.pdf", "PDF (*.pdf)")
+        if not path:
+            return False
+        try:
+            # Verify destination is writable before invoking QPrinter
+            with open(path, "wb"):
+                pass
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+            printer.setOutputFileName(path)
+            doc = QTextDocument()
+            doc.setHtml(html_text)
+            doc.print_(printer)
+            return True
+        except OSError as exc:
+            QMessageBox.critical(v, v.t('dlg_error'), str(exc))
+            return False
+
     def show_structure_report(self, async_report: bool = False):
         v = self.v
         if not v.atoms:
@@ -193,11 +272,23 @@ class StructureReportBuilder:
         browser = QTextBrowser(dlg)
         lay.addWidget(browser, 1)
         btn_row = QHBoxLayout()
+        btn_html = QPushButton(v.t('btn_export_html'), dlg)
+        btn_html.clicked.connect(lambda: self.export_report_html(browser.toHtml()))
+        btn_csv = QPushButton(v.t('btn_export_csv'), dlg)
+        btn_csv.clicked.connect(lambda: self.export_report_csv())
+        btn_pdf = QPushButton(v.t('btn_export_pdf'), dlg)
+        btn_pdf.clicked.connect(lambda: self.export_report_pdf(browser.toHtml()))
+        btn_row.addWidget(btn_html)
+        btn_row.addWidget(btn_csv)
+        btn_row.addWidget(btn_pdf)
         btn_row.addStretch()
         btn_2d = QPushButton(v.t('btn_interaction_2d'), dlg)
         btn_2d.clicked.connect(v.show_interaction_diagram)
         btn_row.addWidget(btn_2d)
         lay.addLayout(btn_row)
+        dlg.btn_export_html = btn_html
+        dlg.btn_export_csv = btn_csv
+        dlg.btn_export_pdf = btn_pdf
         v._last_report_dialog = dlg
 
         if not async_report:

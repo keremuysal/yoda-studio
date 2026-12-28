@@ -22,6 +22,13 @@ class RulerController:
                 except Exception:
                     pass
             v.ruler_actors.clear()
+        if hasattr(v, 'ruler_label_actors') and v.ruler_label_actors:
+            for act in v.ruler_label_actors:
+                try:
+                    v.plotter.remove_actor(act)
+                except Exception:
+                    pass
+            v.ruler_label_actors.clear()
 
     def clear_ruler(self):
         v = self.v
@@ -185,5 +192,43 @@ class RulerController:
             tube_mesh = line_poly.tube(radius=0.22 * thk, n_sides=8)
             act2 = v.plotter.add_mesh(tube_mesh, color='#38bdf8', lighting=False)
             v.ruler_actors.append(act2)
+
+            # 3D in-scene measurement label via add_point_labels
+            sel = v.ruler_selected_atoms
+            label_pos = None
+            label_text = None
+            if len(pts) == 2 and len(sel) >= 2:
+                d = compute_distance(v.atoms[sel[0]], v.atoms[sel[1]])
+                label_pos = 0.5 * (pts[0] + pts[1])
+                label_text = f"{d:.2f} Å"
+            elif len(pts) == 3 and len(sel) >= 3:
+                ang = compute_angle(v.atoms[sel[0]], v.atoms[sel[1]], v.atoms[sel[2]])
+                label_pos = pts[1]
+                label_text = f"{ang:.1f}°"
+            elif len(pts) >= 4 and len(sel) >= 4:
+                tor = compute_dihedral(v.atoms[sel[0]], v.atoms[sel[1]], v.atoms[sel[2]], v.atoms[sel[3]])
+                label_pos = 0.5 * (pts[1] + pts[2])
+                label_text = f"{tor:.1f}°"
+
+            if label_pos is not None and label_text:
+                try:
+                    lbl_act = v.plotter.add_point_labels(
+                        np.array([label_pos], dtype=float),
+                        [label_text],
+                        font_size=14,
+                        text_color='#f8fafc',
+                        shape_color='#0f172a',
+                        shape_opacity=0.75,
+                        point_size=0,
+                        always_visible=True,
+                        show_points=False,
+                        reset_camera=False,
+                    )
+                    if lbl_act is not None:
+                        if not hasattr(v, 'ruler_label_actors'):
+                            v.ruler_label_actors = []
+                        v.ruler_label_actors.append(lbl_act)
+                except Exception:
+                    pass
 
         v.plotter.render()

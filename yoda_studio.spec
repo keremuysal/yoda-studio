@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
@@ -66,7 +67,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='yoda.ico' if os.path.exists('yoda.ico') else None,
+    icon='yoda.ico' if (sys.platform == 'win32' and os.path.exists('yoda.ico')) else None,
 )
 
 coll = COLLECT(
@@ -79,3 +80,11 @@ coll = COLLECT(
     upx_exclude=[],
     name='YodaStudio',
 )
+
+if sys.platform == 'darwin':
+    app = BUNDLE(
+        coll,
+        name='YodaStudio.app',
+        icon=None,
+        bundle_identifier='com.keremuysal.yodastudio',
+    )

@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/release-v3.1.0-2ea043?style=flat-square" alt="Release v3.1.0"></a>
+  <a href="https://pypi.org/project/yoda-studio/"><img src="https://img.shields.io/pypi/v/yoda-studio?style=flat-square&color=3776AB" alt="PyPI yoda-studio"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/UI-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
@@ -112,7 +113,16 @@ Built with **PySide6**, **PyVista / VTK**, **NumPy**, and **SciPy**, Yoda Studio
    - **macOS (Apple Silicon):** `YodaStudio-v3.1.0-macos-arm64.zip` → extract and open `YodaStudio.app`.
    - **Linux (x64):** `YodaStudio-v3.1.0-linux-x64.tar.gz` → extract (`tar -xzf YodaStudio-v3.1.0-linux-x64.tar.gz`) and run `./YodaStudio/YodaStudio`.
 
-### Option B: Install & Run from Source (Windows / macOS / Linux)
+### Option B: Install via PyPI (`pip`) — Windows / macOS / Linux
+Requires **Python 3.10+**.
+
+```bash
+# Full desktop GUI application (PySide6 + PyVista):
+pip install "yoda-studio[gui]"
+yoda-studio
+```
+
+### Option C: Install & Run from Source
 Requires **Python 3.10+**.
 
 ```bash
@@ -136,15 +146,12 @@ python app.py
 `yoda_core` is strictly Qt-free and lazily isolates VTK/PyVista imports (PEP 562), so you can install and use it in headless servers, Jupyter notebooks, Docker containers, or bioinformatics pipelines:
 
 ```bash
-# Install directly from the v3.1.0 GitHub Release wheel:
-pip install https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/yoda_studio-3.1.0-py3-none-any.whl
+# Install headless scientific core from PyPI:
+pip install yoda-studio
 
 # Or pull the official GitHub Packages container image (GHCR):
 docker pull ghcr.io/keremuysal/yoda-studio:3.1.0
 docker run --rm ghcr.io/keremuysal/yoda-studio:3.1.0
-
-# Or install from local source:
-pip install -e .
 ```
 
 ```python

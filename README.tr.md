@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/sürüm-v3.1.0-2ea043?style=flat-square" alt="Sürüm v3.1.0"></a>
+  <a href="https://pypi.org/project/yoda-studio/"><img src="https://img.shields.io/pypi/v/yoda-studio?style=flat-square&color=3776AB" alt="PyPI yoda-studio"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/Arayüz-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue?style=flat-square" alt="MIT Lisansı"></a>
@@ -112,7 +113,16 @@
    - **macOS (Apple Silicon):** `YodaStudio-v3.1.0-macos-arm64.zip` → açıp `YodaStudio.app` uygulamasını başlatın.
    - **Linux (x64):** `YodaStudio-v3.1.0-linux-x64.tar.gz` → çıkarın (`tar -xzf YodaStudio-v3.1.0-linux-x64.tar.gz`) ve `./YodaStudio/YodaStudio` dosyasını çalıştırın.
 
-### Seçenek B: Kaynak Koddan Kurulum ve Çalıştırma (Windows / macOS / Linux)
+### Seçenek B: PyPI (`pip`) ile Tek Komutta Kurulum — Windows / macOS / Linux
+**Python 3.10+** gerektirir.
+
+```bash
+# Tam masaüstü arayüzüyle kurulum (PySide6 + PyVista):
+pip install "yoda-studio[gui]"
+yoda-studio
+```
+
+### Seçenek C: Kaynak Koddan Kurulum ve Çalıştırma
 **Python 3.10+** gerektirir.
 
 ```bash
@@ -136,15 +146,12 @@ python app.py
 `yoda_core` Qt'den tamamen bağımsızdır ve VTK/PyVista yüklemelerini PEP 562 ile tembel (lazy) olarak izole eder:
 
 ```bash
-# Doğrudan v3.1.0 GitHub Release wheel paketinden kurulum:
-pip install https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/yoda_studio-3.1.0-py3-none-any.whl
+# PyPI üzerinden arayüzsüz bilimsel çekirdek kurulumu:
+pip install yoda-studio
 
 # Veya resmi GitHub Packages (GHCR) container imajını çekin:
 docker pull ghcr.io/keremuysal/yoda-studio:3.1.0
 docker run --rm ghcr.io/keremuysal/yoda-studio:3.1.0
-
-# Veya yerel kaynak koddan kurulum:
-pip install -e .
 ```
 
 ```python

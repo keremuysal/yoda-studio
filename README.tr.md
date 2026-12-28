@@ -15,6 +15,7 @@
 <p align="center">
   <a href="https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/sürüm-v3.1.0-2ea043?style=flat-square" alt="Sürüm v3.1.0"></a>
   <a href="https://pypi.org/project/yoda-studio/"><img src="https://img.shields.io/pypi/v/yoda-studio?style=flat-square&color=3776AB" alt="PyPI yoda-studio"></a>
+  <a href="https://doi.org/10.5281/zenodo.25729465"><img src="https://zenodo.org/badge/1422271091.svg" alt="DOI 10.5281/zenodo.25729465"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/Arayüz-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue?style=flat-square" alt="MIT Lisansı"></a>

@@ -101,6 +101,14 @@ python app.py
 `yoda_core` Qt'den tamamen bağımsızdır ve VTK/PyVista yüklemelerini PEP 562 ile tembel (lazy) olarak izole eder:
 
 ```bash
+# Doğrudan v3.1.0 GitHub Release wheel paketinden kurulum:
+pip install https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/yoda_studio-3.1.0-py3-none-any.whl
+
+# Veya resmi GitHub Packages (GHCR) container imajını çekin:
+docker pull ghcr.io/keremuysal/yoda-studio:3.1.0
+docker run --rm ghcr.io/keremuysal/yoda-studio:3.1.0
+
+# Veya yerel kaynak koddan kurulum:
 pip install -e .
 ```
 

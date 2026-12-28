@@ -1,0 +1,14 @@
+.git/
+.github/
+.pytest_cache/
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.zip
+*.exe
+*.log
+tests/
+ANALYSIS_REPORT.md
+ROADMAP.md

@@ -98,9 +98,17 @@ python app.py
 ```
 
 ### Headless / Library-Only Usage (`yoda_core`)
-`yoda_core` is strictly Qt-free and lazily isolates VTK/PyVista imports (PEP 562), so you can install and use it in headless servers, Jupyter notebooks, or bioinformatics pipelines:
+`yoda_core` is strictly Qt-free and lazily isolates VTK/PyVista imports (PEP 562), so you can install and use it in headless servers, Jupyter notebooks, Docker containers, or bioinformatics pipelines:
 
 ```bash
+# Install directly from the v3.1.0 GitHub Release wheel:
+pip install https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/yoda_studio-3.1.0-py3-none-any.whl
+
+# Or pull the official GitHub Packages container image (GHCR):
+docker pull ghcr.io/keremuysal/yoda-studio:3.1.0
+docker run --rm ghcr.io/keremuysal/yoda-studio:3.1.0
+
+# Or install from local source:
 pip install -e .
 ```
 

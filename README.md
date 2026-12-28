@@ -28,6 +28,39 @@ Built with **PySide6**, **PyVista / VTK**, **NumPy**, and **SciPy**, Yoda Studio
 
 ---
 
+## Visual Showcase
+
+<p align="center">
+  <img src="docs/assets/demo_turntable.gif" alt="Yoda Studio 3D Turntable — SARS-CoV-2 Main Protease (6LU7)" width="540" />
+  <br>
+  <em>Real-time 3D Cartoon/Ribbon rendering of SARS-CoV-2 Main Protease (PDB: <code>6LU7</code>) in Yoda Studio</em>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_alphafold_plddt.png" alt="AlphaFold pLDDT Confidence Coloring" width="100%" />
+      <br><sub><b>AlphaFold DB Integration</b> — Automatic 4-tier <code>pLDDT</code> confidence coloring (<code>P69905</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_esp_surface.png" alt="Electrostatic Potential Surface" width="100%" />
+      <br><sub><b>Electrostatic Potential (ESP)</b> — Taubin-smoothed molecular surface (<code>1CRN</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_3d_cartoon.png" alt="Cartoon Ribbon Studio Shading" width="100%" />
+      <br><sub><b>Studio 3D Shading</b> — Rainbow N→C cartoon with organic ligand sticks (<code>6LU7</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_interaction_2d.svg" alt="2D Ligand Interaction Diagram (PoseView)" width="100%" />
+      <br><sub><b>2D Ligand Interaction Map</b> — PoseView-style H-bonds, hydrophobic &amp; pocket contacts (SVG)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Key Features
 
 ### 1. Multi-Format Structure I/O & Local Caching
@@ -118,9 +151,9 @@ pip install -e .
 from yoda_core import fetch_structure, parse_structure_text, analyze_structure
 
 result = fetch_structure("1CRN")
-atoms, meta = parse_structure_text(result.content, fmt=result.fmt)
+atoms = parse_structure_text(result.text, filename_hint=result.filename)[0]
 report = analyze_structure(atoms)
-print(f"Loaded {len(atoms)} atoms from {result.code}")
+print(f"Loaded {len(atoms)} atoms from {result.label}")
 ```
 
 ---

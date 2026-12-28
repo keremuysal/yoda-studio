@@ -28,6 +28,39 @@
 
 ---
 
+## Görsel Vitrin
+
+<p align="center">
+  <img src="docs/assets/demo_turntable.gif" alt="Yoda Studio 3B Görünüm — SARS-CoV-2 Ana Proteaz (6LU7)" width="540" />
+  <br>
+  <em>Yoda Studio'da SARS-CoV-2 Ana Proteaz (PDB: <code>6LU7</code>) gerçek zamanlı 3B Cartoon/Ribbon render görünümü</em>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_alphafold_plddt.png" alt="AlphaFold pLDDT Güven Renklendirmesi" width="100%" />
+      <br><sub><b>AlphaFold DB Entegrasyonu</b> — Otomatik 4 kademeli <code>pLDDT</code> güven renklendirmesi (<code>P69905</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_esp_surface.png" alt="Elektrostatik Potansiyel Yüzeyi" width="100%" />
+      <br><sub><b>Elektrostatik Potansiyel (ESP)</b> — Taubin yumuşatmalı moleküler yüzey (<code>1CRN</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_3d_cartoon.png" alt="Stüdyo 3B Gölgelendirme" width="100%" />
+      <br><sub><b>Stüdyo 3B Gölgelendirme</b> — Gökkuşağı N→C şerit ve organik ligand gösterimi (<code>6LU7</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/demo_interaction_2d.svg" alt="2B Ligand Etkileşim Haritası (PoseView)" width="100%" />
+      <br><sub><b>2B Ligand Etkileşim Haritası</b> — PoseView tarzı H-bağları ve bağlanma cebi analizi (SVG)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Öne Çıkan Özellikler
 
 ### 1. Çoklu Format Yapı G/Ç ve Yerel Önbellekleme
@@ -118,9 +151,9 @@ pip install -e .
 from yoda_core import fetch_structure, parse_structure_text, analyze_structure
 
 result = fetch_structure("1CRN")
-atoms, meta = parse_structure_text(result.content, fmt=result.fmt)
+atoms = parse_structure_text(result.text, filename_hint=result.filename)[0]
 report = analyze_structure(atoms)
-print(f"{result.code} yapısından {len(atoms)} atom yüklendi")
+print(f"{result.label} yapısından {len(atoms)} atom yüklendi")
 ```
 
 ---

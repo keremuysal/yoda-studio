@@ -7,7 +7,8 @@ name = "yoda-studio"
 version = "3.1.0"
 description = "Open-source biomolecular 3D visualization, structural bioinformatics, docking, and trajectory analysis studio."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "A. Kerem Uysal", email = "info@keremuysal.com" }]
 keywords = [
     "bioinformatics",
@@ -25,7 +26,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -41,6 +41,9 @@ dependencies = [
     "scipy>=1.11.0",
     "requests>=2.31.0",
 ]
+
+[project.scripts]
+yoda-studio = "yoda_ui.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/keremuysal/yoda-studio"

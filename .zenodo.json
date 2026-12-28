@@ -1,0 +1,24 @@
+{
+  "title": "Yoda Studio: Open-Source Biomolecular 3D Visualization, Structural Bioinformatics, Docking & Trajectory Analysis Suite",
+  "description": "Yoda Studio is a cross-platform open-source desktop application and Qt-free Python core library (yoda_core) for 3D biomolecular visualization (PDB, mmCIF, AlphaFold pLDDT), biophysical analysis (ESP, SASA, non-covalent interactions, 2D PoseView ligand diagrams), structural and sequence alignment (Kabsch SVD, TM-Score, Gotoh NW/SW, progressive MSA), molecular docking (AutoDock Vina PDBQT), SMILES-to-3D ligand building, and conformational morphing / trajectory analysis.",
+  "upload_type": "software",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Uysal, A. Kerem",
+      "affiliation": "Kuybiigst-M, Bursa Technical University"
+    }
+  ],
+  "keywords": [
+    "bioinformatics",
+    "structural-biology",
+    "molecular-visualization",
+    "alphafold",
+    "molecular-docking",
+    "biophysics",
+    "protein-structure",
+    "python",
+    "pyside6",
+    "pyvista"
+  ]
+}

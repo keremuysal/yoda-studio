@@ -9,13 +9,15 @@ tags:
   - molecular docking
   - biophysics
 authors:
-  - name: A. Kerem Uysal
+  - name: Alimalp Kerem Uysal
     orcid: 0009-0000-8173-4230
     corresponding: true
-    affiliation: 1
+    affiliation: "1, 2"
 affiliations:
-  - name: Kuybiigst-M, Bursa Technical University, Bursa, Türkiye
+  - name: Department of Bioengineering, Bursa Technical University, Bursa, Türkiye
     index: 1
+  - name: Koç University Center for Structural Biology and Innovative Drug Design (Kuybiigst-M), Istanbul, Türkiye
+    index: 2
 date: 28 December 2026
 bibliography: paper.bib
 ---
@@ -57,6 +59,6 @@ Yoda Studio enforces strict modular boundaries to keep scientific computations d
 
 # Acknowledgements
 
-The author thanks the open-source Python scientific computing community, particularly the maintainers of NumPy, SciPy, PyVista, VTK, Trimesh, and Qt/PySide6, as well as the Kuybiigst-M research group at Bursa Technical University for feedback and testing.
+The author thanks the open-source Python scientific computing community, particularly the maintainers of NumPy, SciPy, PyVista, VTK, Trimesh, and Qt/PySide6. The author also gratefully acknowledges Dr. Hasan Demirci and the Drug Innovation and Cancer Research Lab at the Koç University Center for Structural Biology and Innovative Drug Design (Kuybiigst-M, Istanbul, Türkiye) where Yoda Studio was developed during structural biology research, as well as the Department of Bioengineering at Bursa Technical University.
 
 # References

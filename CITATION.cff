@@ -10,9 +10,10 @@ repository-code: "https://github.com/keremuysal/yoda-studio"
 url: "https://github.com/keremuysal/yoda-studio"
 authors:
   - family-names: "Uysal"
-    given-names: "A. Kerem"
-    affiliation: "Kuybiigst-M, Bursa Technical University"
+    given-names: "Alimalp Kerem"
+    affiliation: "Department of Bioengineering, Bursa Technical University; Koç University Center for Structural Biology and Innovative Drug Design (Kuybiigst-M)"
     orcid: "https://orcid.org/0009-0000-8173-4230"
+    website: "https://keremuysal.com"
 keywords:
   - bioinformatics
   - structural-biology

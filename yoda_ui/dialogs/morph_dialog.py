@@ -21,8 +21,8 @@ class MorphDialog(QDialog):
         super().__init__(parent)
         self.parent_viewer = parent
         if lang is None:
-            lang = getattr(parent, 'lang', 'tr') if parent is not None else 'tr'
-        self.lang = lang if lang in TRANSLATIONS else 'tr'
+            lang = getattr(parent, 'lang', 'en') if parent is not None else 'en'
+        self.lang = lang if lang in TRANSLATIONS else 'en'
 
         self.atoms_A = list(atoms_A) if atoms_A else []
         self.atoms_B = list(atoms_B) if atoms_B else []
@@ -42,7 +42,7 @@ class MorphDialog(QDialog):
         self._update_status_display()
 
     def t(self, key: str, **kwargs) -> str:
-        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['tr']).get(key, key)
+        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['en']).get(key, key)
         return text.format(**kwargs) if kwargs else text
 
     def cancel_morph(self):

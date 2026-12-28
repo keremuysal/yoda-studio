@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib
 
-__version__ = "1.8.0"
+__version__ = "3.1.0"
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     # alignment
@@ -30,6 +30,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "PDBParser": (".io.pdb", "PDBParser"),
     "ParseReport": (".io.pdb", "ParseReport"),
     "format_pdb": (".io.pdb", "format_pdb"),
+    "format_mmcif": (".io.mmcif", "format_mmcif"),
+    "format_sdf": (".io.sdf", "format_sdf"),
     "infer_element": (".io.pdb", "infer_element"),
     "assign_ss_from_ranges": (".io.pdb", "assign_ss_from_ranges"),
     "assign_ss_from_ca": (".io.pdb", "assign_ss_from_ca"),

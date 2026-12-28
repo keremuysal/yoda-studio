@@ -1,6 +1,12 @@
 """Internationalization (i18n) dictionary and translation helpers for Yoda Studio."""
 from __future__ import annotations
 
+DEFAULT_LANGUAGE = "en"
+SUPPORTED_LANGUAGES: dict[str, str] = {
+    "en": "English (EN)",
+    "tr": "Türkçe (TR)",
+}
+
 TRANSLATIONS = {
     'en': {
         'app_title': "Yoda Studio",
@@ -18,12 +24,13 @@ TRANSLATIONS = {
         'menu_help': "Help",
         'menu_about': "About Yoda Studio",
         'about_title': "About Yoda Studio",
-        'about_text': """<h2>Yoda Studio</h2>
-                      <p><b>Coder:</b> A. Kerem Uysal<br>
-                      <b>Lab:</b> Kuybiigst-M</p>
+        'about_text': """<h2>Yoda Studio v3.1.0</h2>
+                      <p><b>Author:</b> A. Kerem Uysal<br>
+                      <b>Lab:</b> Kuybiigst-M<br>
+                      <b>Repository:</b> <a href="https://github.com/keremuysal/yoda-studio">github.com/keremuysal/yoda-studio</a></p>
                       <hr>
                       <p><b>License:</b> MIT License</p>
-                      <p>Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software...</p>""",
+                      <p>Open-source biomolecular 3D visualization, structural bioinformatics, molecular docking, and conformational analysis desktop suite.</p>""",
         'grp_overview': "Overview",
         'ov_title': "Yoda Studio - 3D Viewer",
         'ov_subtitle': "Load a structure, switch representations, and export publishable views.",
@@ -287,6 +294,35 @@ TRANSLATIONS = {
         'mode_select_tip': "Select picked residue in 3D and sequence strip",
         'mode_measure_tip': "Add picked atom to distance / angle / dihedral ruler",
         'grp_interactions': "Non-Covalent Interactions && Reports",
+        'lbl_opacity': "Mesh Opacity:",
+        'lbl_clip_near': "Z-Clip Front:",
+        'lbl_clip_far': "Z-Clip Back:",
+        'chk_ortho': "Orthographic Camera (Parallel Projection)",
+        'btn_export_structure': "💾 Save Structure (PDB / mmCIF / SDF)",
+        'btn_export_selection': "✂️ Save Selection (PDB / mmCIF / SDF)",
+        'btn_export_html': "🌐 Export HTML",
+        'btn_export_csv': "📊 Export CSV",
+        'btn_export_pdf': "📄 Export PDF",
+        'btn_export_anim': "🎞️ Export Animation (GIF / MP4)",
+        'btn_blast_export_tsv': "📋 Export TSV",
+        'btn_blast_open_3d': "🧬 Open Hit in 3D Viewer",
+        'err_no_selection': "No active atom selection to export.",
+        'err_no_trajectory': "A multi-frame trajectory is required for this action.",
+        'err_mp4_no_ffmpeg': "MP4 export requires ffmpeg or imageio-ffmpeg, which is not installed. Please export as GIF instead (works out of the box).",
+        'err_blast_no_results': "No BLAST results available to export.",
+        'err_blast_no_pdb': "No valid 4-character PDB ID found in the selection or BLAST results.",
+        'dlg_struct_saved': "Structure saved successfully:\n{path}",
+        'dlg_anim_saved': "Animation exported successfully:\n{path}",
+        'traj_analysis_title': "Yoda Studio - Trajectory Analysis",
+        'traj_analysis_align': "Kabsch Align to Reference (align=True)",
+        'traj_analysis_ref_frame': "Ref Frame:",
+        'traj_plot_rmsd': "Frame RMSD vs Reference (Å)",
+        'traj_plot_rg': "Radius of Gyration Rg (Å)",
+        'traj_plot_rmsf': "Per-Atom RMSF (Å)",
+        'traj_plot_pairwise': "Pairwise RMSD Matrix (Å)",
+        'traj_tab_pairwise': "Pairwise Heatmap",
+        'traj_axis_frame': "Frame",
+        'traj_axis_atom': "Atom Index",
     },
     'tr': {
         'app_title': "Yoda Studio",
@@ -304,12 +340,13 @@ TRANSLATIONS = {
         'menu_help': "Yardım",
         'menu_about': "Yoda Studio Hakkında",
         'about_title': "Yoda Studio Hakkında",
-        'about_text': """<h2>Yoda Studio</h2>
+        'about_text': """<h2>Yoda Studio v3.1.0</h2>
                       <p><b>Geliştirici:</b> A. Kerem Uysal<br>
-                      <b>Laboratuvar:</b> Kuybiigst-M</p>
+                      <b>Laboratuvar:</b> Kuybiigst-M<br>
+                      <b>Depo:</b> <a href="https://github.com/keremuysal/yoda-studio">github.com/keremuysal/yoda-studio</a></p>
                       <hr>
                       <p><b>Lisans:</b> MIT Lisansı</p>
-                      <p>Bu yazılımın bir kopyasını ve ilişkili belgelendirme dosyalarını elde eden herkese ücretsiz olarak kullanım, kopyalama, değiştirme ve dağıtma izni verilmektedir...</p>""",
+                      <p>Açık kaynaklı biyomoleküler 3B görselleştirme, yapısal biyoinformatik, moleküler yerleştirme ve konformasyonel analiz masaüstü platformu.</p>""",
         'grp_overview': "Genel Bakış",
         'ov_title': "Yoda Studio - 3B Görüntüleyici",
         'ov_subtitle': "Bir yapı yükle, gösterim modunu değiştir ve yayınlanabilir çıktılar al.",
@@ -573,6 +610,35 @@ TRANSLATIONS = {
         'mode_select_tip': "Tıklanan kalıntıyı 3B sahnede ve dizi şeridinde seç",
         'mode_measure_tip': "Tıklanan atomu mesafe / açı / dihedral cetveline ekle",
         'grp_interactions': "Kovalent Olmayan Etkileşimler && Raporlar",
+        'lbl_opacity': "Yüzey / Mesh Opaklığı:",
+        'lbl_clip_near': "Z-Dilim Ön:",
+        'lbl_clip_far': "Z-Dilim Arka:",
+        'chk_ortho': "Ortografik Kamera (Paralel İzdüşüm)",
+        'btn_export_structure': "💾 Yapıyı Kaydet (PDB / mmCIF / SDF)",
+        'btn_export_selection': "✂️ Seçimi Kaydet (PDB / mmCIF / SDF)",
+        'btn_export_html': "🌐 HTML Dışa Aktar",
+        'btn_export_csv': "📊 CSV Dışa Aktar",
+        'btn_export_pdf': "📄 PDF Dışa Aktar",
+        'btn_export_anim': "🎞️ Animasyon Dışa Aktar (GIF / MP4)",
+        'btn_blast_export_tsv': "📋 TSV Dışa Aktar",
+        'btn_blast_open_3d': "🧬 Hit'i 3B Görüntüleyicide Aç",
+        'err_no_selection': "Dışa aktarılacak aktif atom seçimi yok.",
+        'err_no_trajectory': "Bu işlem için çok kareli bir yörünge gereklidir.",
+        'err_mp4_no_ffmpeg': "MP4 dışa aktarımı için ffmpeg veya imageio-ffmpeg gereklidir ancak kurulu değil. Lütfen sıfır ek bağımlılıkla çalışan GIF formatını seçin.",
+        'err_blast_no_results': "Dışa aktarılacak BLAST sonucu yok.",
+        'err_blast_no_pdb': "Seçili metinde veya BLAST sonuçlarında geçerli 4 karakterli PDB ID bulunamadı.",
+        'dlg_struct_saved': "Yapı başarıyla kaydedildi:\n{path}",
+        'dlg_anim_saved': "Animasyon başarıyla dışa aktarıldı:\n{path}",
+        'traj_analysis_title': "Yoda Studio - Yörünge Analiz Paneli",
+        'traj_analysis_align': "Referansa Kabsch Hizala (align=True)",
+        'traj_analysis_ref_frame': "Ref Kare:",
+        'traj_plot_rmsd': "Kare RMSD vs Referans (Å)",
+        'traj_plot_rg': "Jirasyon Yarıçapı Rg (Å)",
+        'traj_plot_rmsf': "Atom Bazlı RMSF (Å)",
+        'traj_plot_pairwise': "İkili (Pairwise) RMSD Matrisi (Å)",
+        'traj_tab_pairwise': "İkili Isı Haritası",
+        'traj_axis_frame': "Kare",
+        'traj_axis_atom': "Atom İndeksi",
     }
 }
 

@@ -1,45 +1,184 @@
-# Yoda Studio v3.1 — Biyomoleküler Görselleştirme, Analiz ve Hizalama Platformu
+<p align="center">
+  <img src="yoda.png" alt="Yoda Studio Logo" width="180" />
+</p>
 
-**Yoda Studio**; protein ve nükleik asit (DNA/RNA) yapılarını 3B görselleştiren, ikili ve çoklu dizi hizalaması yapan, iteratif Kabsch algoritmasıyla 3B yapısal çakıştırma (RMSD & TM-Score) hesaplayan ve NCBI BLAST sorguları gerçekleştiren PySide6 & PyVista tabanlı bilimsel masaüstü yazılımıdır.
+<h1 align="center">Yoda Studio</h1>
 
-Detaylı teknik analiz, kök neden incelemeleri ve mimari dokümantasyon için [`ANALYSIS_REPORT.md`](ANALYSIS_REPORT.md) dosyasına bakabilirsiniz.
+<p align="center">
+  <strong>Open-Source Biomolecular 3D Visualization, Structural Bioinformatics, Docking &amp; Trajectory Analysis Suite</strong>
+</p>
 
-## Öne Çıkan Özellikler
+<p align="center">
+  <b>English</b> &nbsp;|&nbsp; <a href="README.tr.md">Türkçe</a>
+</p>
 
-- **Çoklu Format ve Disk Önbellekli Veri İndirme (`yoda_core.pdb_io`):** RCSB PDB (`.pdb` ve `.cif` / mmCIF) ile EBI AlphaFold DB (UniProt ID, örn. `P69905`) yapılarını `%LOCALAPPDATA%\YodaStudio\cache` dizininde önbelleğe alarak asenkron indirir. AlphaFold modellerinde otomatik olarak 4 kademeli `pLDDT` güven renklendirmesini ve lejantını etkinleştirir.
-- **Stüdyo Kalitesinde 3B Görselleştirme (`yoda_core.meshing`):** Protein (`CA`) ve DNA/RNA (`C4'`) omurgalarını zincir ve ikincil yapı (`HELIX`/`SHEET`) bazında çizen Cartoon/Ribbon, Ball & Stick, Spacefill (VDW), Taubin yumuşatmalı Moleküler Yüzey ve Wireframe modları; 5 farklı gölgelendirici (`Cinematic PBR`, `PyMOL Specular`, `Scientific Matte`, `Outline / Toon`, `Flat`) ve çok modelli NMR yapıları için model gezgini.
-- **6 Modlu AST Seçim Motoru ve Kamera Odaklama (`yoda_core.selection`):** `Chain`, `Residue Range (10-50, 60, -3)`, `Residue Name (Resn)`, `Atom Name (O5', C3')`, `Element` ve `Custom / Spatial PyMOL Query` (`within 5.0 of organic`, `backbone`, `sidechain`) sorguları + **`🔍 Zoom to Selection`** kamera odaklama.
-- **Yapısal Hizalama ve Dışa Aktarım (`yoda_core.structure_align`):** İteratif aykırı değer budamalı (outlier-pruned) Kabsch SVD süperpozisyonu, TM-score hesaplaması, hedef/hareketli zincir seçimi, hizalanmış PDB (`.pdb`) ve kalıntı mesafe tablosu (`.tsv`) dışa aktarımı.
-- **İkili ve Çoklu Dizi Hizalama (`yoda_core.alignment`):** BLOSUM62 ikame matrisi ve ayarlanabilir Gotoh afin boşluk cezalı (`Gap Open` / `Gap Extend`) Needleman-Wunsch / Smith-Waterman ikili hizalama (EMBOSS blok çıktısı); UPGMA kılavuz ağaçlı progresif profil-profil MSA (Clustal `* : .` korunum görünümü ve `.aln` / `.fasta` dışa aktarımı).
-- **Güvenli NCBI BLAST İstemcisi:** İptal butonlu (`Cancel Search`) ve NCBI kurallarına uyumlu arka plan sorgu işleyicisi.
-- **3B Baskı ve Yayın Çıktıları:** Manifold / su geçirmezlik kontrollü `STL`, `OBJ`, `PLY` mesh dışa aktarımı ve yüksek çözünürlüklü `PNG` / vektörel `SVG` render kaydı.
+<p align="center">
+  <a href="https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/release-v3.1.0-2ea043?style=flat-square" alt="Release v3.1.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/UI-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/i18n-EN%20%7C%20TR-8957e5?style=flat-square" alt="i18n EN | TR">
+</p>
 
-## Kurulum ve Çalıştırma
+---
 
-1. Sanal ortam oluşturun ve etkinleştirin:
-   ```bash
-   python -m venv .venv
-   .venv\Scripts\activate
-   ```
+**Yoda Studio** is a cross-platform scientific desktop application and Qt-free Python core library (`yoda_core`) for 3D biomolecular visualization, biophysical analysis, structural and sequence alignment, molecular docking pose inspection, conformational morphing, and publication-ready figure/3D-print export.
 
-2. Bağımlılıkları yükleyin:
-   ```bash
-   pip install -r requirements.txt
-   ```
+Built with **PySide6**, **PyVista / VTK**, **NumPy**, and **SciPy**, Yoda Studio delivers a fast, responsive, zero-cloud-lock-in desktop environment designed for structural biologists, bioinformaticians, medicinal chemists, and students worldwide.
 
-3. Birim ve GUI entegrasyon testlerini çalıştırın (155 test):
-   ```bash
-   pytest -v
-   ```
+---
 
-4. Uygulamayı başlatın:
-   ```bash
-   python app.py
-   ```
+## Key Features
 
-5. Windows Bağımsız Çalıştırılabilir (`.exe`) Paketini Derleme:
-   ```bash
-   pip install pyinstaller
-   pyinstaller --clean -y yoda_studio.spec
-   ```
-   Çıktı `dist/YodaStudio/` klasöründe yer alır.
+### 1. Multi-Format Structure I/O & Local Caching
+- **RCSB PDB & EBI AlphaFold DB:** Asynchronous fetching of `.pdb`, `.cif` (mmCIF), and AlphaFold UniProt entries (e.g., `1CRN`, `6LU7`, `P69905`) with transparent disk caching.
+- **AlphaFold pLDDT Support:** Automatically detects AlphaFold models and activates the 4-tier `pLDDT` confidence color scheme and legend.
+- **Structure Export:** Export full structures or active selections to `.pdb`, `.cif` (mmCIF), and `.sdf` (MOL/SDF).
+
+### 2. Studio-Grade 3D Molecular Visualization
+- **Representations:** Cartoon / Ribbon (protein `CA` & nucleic acid `C4'` backbones with secondary-structure awareness), Ball & Stick, Spacefill (VDW), Taubin-smoothed Molecular Surface, and Wireframe.
+- **Shaders & Camera:** 5 shading presets (`Cinematic PBR`, `Glossy / Specular PyMOL`, `Scientific Matte`, `Outline / Toon`, `Flat`), dark/light canvas toggle, orthographic/perspective projection, mesh opacity, Z-clipping planes, and quick PyMOL-style presets.
+- **Biophysical Coloring:** CPK Element, Rainbow (N → C), By Chain, PyMOL Emerald, B-Factor, AlphaFold `pLDDT`, **cKDTree Electrostatic Potential (ESP)**, and **Fibonacci-sphere Solvent Accessibility (SASA / RSA)**.
+
+### 3. Selection Engine, Sequence Strip & 3D Ruler
+- **6-Mode AST Selection Engine:** Query by `Chain`, `Residue Range` (`10-50, 60`), `Residue Name`, `Atom Name`, `Element`, or **PyMOL-style spatial queries** (`within 5.0 of organic`, `backbone`, `sidechain`) with boolean `AND`/`OR`, Binding Pocket detection, and **Zoom to Selection**.
+- **Synchronized Sequence-Structure Inspector:** Interactive residue strip colored by secondary structure or physicochemical class, bidirectionally linked with 3D picking (`Inspect`, `Select`, and `Measure` click modes).
+- **3D Measurement Ruler:** Measure inter-atomic **Distance** (2 atoms), **Bond Angle** (3 atoms), and **Dihedral / Torsion Angle** (4 atoms) directly in the viewport or by atom index.
+
+### 4. Biophysical Analysis, Docking & Ligand Design
+- **Non-Covalent Interactions & Reports:** Detect hydrogen bonds, salt bridges, disulfide bridges, hydrophobic contacts, and π-stacking; generate **2D PoseView-style Ligand Interaction Diagrams** (SVG / 300 DPI PNG) and export full biophysical & binding-pocket reports as **HTML, CSV, or PDF**.
+- **Molecular Docking Pose Viewer:** Load AutoDock Vina `.pdbqt` pose files, inspect affinity ($\Delta G$, kcal/mol) and RMSD tables, toggle poses, and visualize receptor pocket contacts and H-bonds.
+- **SMILES-to-3D Ligand Builder:** Generate geometry-optimized 3D ligands directly from SMILES strings or built-in drug templates (Aspirin, Caffeine, Ibuprofen, etc.) and place them at the origin or inside a loaded protein pocket.
+
+### 5. Trajectories, NMR Ensembles & Conformational Morphing
+- **Trajectory & NMR Player:** Smooth playback with 256 MB LRU VTK geometry caching, FPS/loop controls, and **GIF / MP4 animation export**.
+- **Trajectory Analysis Dashboard:** Interactive plots for **Frame RMSD**, **Radius of Gyration ($R_g$)**, **Per-Atom RMSF**, and **Pairwise RMSD Heatmap** with CSV export.
+- **Conformational Morphing Wizard:** Generate Kabsch-pre-aligned apo-to-holo transitions with sinusoidal/linear pacing and bond/clash relaxation, preview in 3D, and export as multi-model PDB.
+
+### 6. Structural Alignment, Sequence Alignment & NCBI BLAST
+- **3D Structural Alignment:** Iterative outlier-pruned Kabsch SVD superposition with RMSD, TM-Score, automatic best-chain matching, aligned PDB export, and per-residue distance tables (`.tsv`).
+- **Pairwise & Multiple Sequence Alignment:** BLOSUM62 / DNA Needleman-Wunsch (global) and Smith-Waterman (local) with Gotoh affine gap penalties; progressive UPGMA profile-profile MSA with Clustal (`.aln`) and aligned FASTA (`.fasta`) export.
+- **NCBI BLAST Client:** Asynchronous, cancellable BLAST search with TSV export and one-click **Open Hit in 3D Viewer**.
+
+### 7. Publication & 3D Printing Export
+- Watertight/manifold-checked **STL**, **OBJ**, and **PLY** mesh exports for 3D printing and Blender/CAD pipelines.
+- High-resolution **PNG** and vector **SVG** renders.
+
+### 8. Internationalization (i18n)
+- Built-in runtime language switching between **English (`en`)** and **Turkish (`tr`)** from both the Home Launcher and the `Language` menu in every window.
+- Centralized dictionary in [`yoda_ui/i18n.py`](yoda_ui/i18n.py) verified by automated parity tests (`tests/test_i18n.py`) — adding a new language requires only a single dictionary entry.
+
+---
+
+## Quick Start
+
+### Option A: Download Prebuilt Binary (Windows)
+1. Go to the [Releases](https://github.com/keremuysal/yoda-studio/releases/latest) page.
+2. Download `YodaStudio-v3.1.0-win64.zip` and extract it.
+3. Run `YodaStudio.exe`.
+
+### Option B: Install & Run from Source (Windows / macOS / Linux)
+Requires **Python 3.10+**.
+
+```bash
+git clone https://github.com/keremuysal/yoda-studio.git
+cd yoda-studio
+
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS / Linux:
+source .venv/bin/activate
+
+pip install -e ".[gui]"
+# Or using requirements.txt:
+# pip install -r requirements.txt
+
+python app.py
+```
+
+### Headless / Library-Only Usage (`yoda_core`)
+`yoda_core` is strictly Qt-free and lazily isolates VTK/PyVista imports (PEP 562), so you can install and use it in headless servers, Jupyter notebooks, or bioinformatics pipelines:
+
+```bash
+pip install -e .
+```
+
+```python
+from yoda_core import fetch_structure, parse_structure_text, analyze_structure
+
+result = fetch_structure("1CRN")
+atoms, meta = parse_structure_text(result.content, fmt=result.fmt)
+report = analyze_structure(atoms)
+print(f"Loaded {len(atoms)} atoms from {result.code}")
+```
+
+---
+
+## Architecture
+
+```text
+yoda-studio/
+├── app.py                   # Application entry point & splash launcher
+├── yoda_core/               # Qt-free, VTK-isolated scientific core library
+│   ├── io/                  # PDB, mmCIF, SDF parsers & writers
+│   ├── analysis/            # Interactions, Ramachandran, binding pockets
+│   ├── geometry/            # Coordinates, backbone extraction, rulers
+│   ├── viz/                 # Isolated PyVista/VTK mesh builders
+│   ├── alignment.py         # Pairwise (NW/SW Gotoh) & progressive MSA
+│   ├── docking_io.py        # AutoDock PDBQT parser & contact analysis
+│   ├── electrostatics.py    # cKDTree Coulomb ESP
+│   ├── interaction_2d.py    # 2D PoseView-style SVG diagram engine
+│   ├── meshing.py           # Cartoon, surface, VDW, wireframe meshing
+│   ├── morphing.py          # Conformational morphing & relaxation
+│   ├── pdb_io.py            # RCSB PDB & AlphaFold DB async-ready client
+│   ├── sasa.py              # Fibonacci-sphere SASA & RSA
+│   ├── selection.py         # PyMOL-style AST selection engine
+│   ├── smiles_builder.py    # SMILES-to-3D ligand generator
+│   ├── structure_align.py   # Iterative Kabsch SVD & TM-Score
+│   └── trajectory.py        # RMSD, Rg, RMSF, pairwise RMSD analytics
+├── yoda_ui/                 # Modular PySide6 desktop interface
+│   ├── i18n.py              # Multi-language localization (EN / TR)
+│   ├── theme.py             # Dark/light QSS themes & color helpers
+│   ├── workers.py           # QThreadPool async workers & LRU VTK cache
+│   ├── windows/             # Home, Viewer, Alignment, MSA, BLAST, StructAlign
+│   ├── viewer/              # 6 focused controllers (scene, export, ruler, etc.)
+│   ├── dialogs/             # Ligand 2D, Morphing, SMILES, Trajectory Analysis
+│   └── widgets/             # Sequence Inspector, Trajectory Player
+└── tests/                   # 290+ unit, headless core, i18n & GUI tests
+```
+
+---
+
+## Development & Packaging
+
+Run the full test suite (runs offline with headless Qt support):
+
+```bash
+pip install -e ".[gui,dev]"
+pytest -v
+```
+
+Build a standalone Windows executable bundle with PyInstaller:
+
+```bash
+pip install pyinstaller
+pyinstaller --clean -y yoda_studio.spec
+```
+
+The distributable folder is generated at `dist/YodaStudio/`.
+
+---
+
+## Contributing & Documentation
+
+- **Contributing Guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup, coding standards, architecture rules, and how to add new languages (i18n).
+- **Changelog:** See [`CHANGELOG.md`](CHANGELOG.md) for release history.
+- **Code of Conduct:** See [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- **Roadmap & Architecture Report:** See [`ROADMAP.md`](ROADMAP.md) and [`ANALYSIS_REPORT.md`](ANALYSIS_REPORT.md).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright © 2026 A. Kerem Uysal (Kuybiigst-M).

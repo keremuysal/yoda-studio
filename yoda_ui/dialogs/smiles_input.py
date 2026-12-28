@@ -20,8 +20,8 @@ class SmilesInputDialog(QDialog):
         super().__init__(parent)
         self.parent_viewer = parent
         if lang is None:
-            lang = getattr(parent, 'lang', 'tr') if parent is not None else 'tr'
-        self.lang = lang if lang in TRANSLATIONS else 'tr'
+            lang = getattr(parent, 'lang', 'en') if parent is not None else 'en'
+        self.lang = lang if lang in TRANSLATIONS else 'en'
         self.has_protein = has_protein
         self.generated_atoms = []
 
@@ -30,7 +30,7 @@ class SmilesInputDialog(QDialog):
         self._setup_ui()
 
     def t(self, key: str, **kwargs) -> str:
-        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['tr']).get(key, key)
+        text = TRANSLATIONS.get(self.lang, TRANSLATIONS['en']).get(key, key)
         return text.format(**kwargs) if kwargs else text
 
     def _setup_ui(self):

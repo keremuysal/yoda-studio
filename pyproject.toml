@@ -4,16 +4,49 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yoda-studio"
-version = "1.8.0"
-description = "Yoda Studio: Molecular Visualization, Structural Bioinformatics, and Docking Suite"
+version = "3.1.0"
+description = "Open-source biomolecular 3D visualization, structural bioinformatics, docking, and trajectory analysis studio."
 readme = "README.md"
 license = { file = "LICENSE" }
+authors = [{ name = "A. Kerem Uysal", email = "info@keremuysal.com" }]
+keywords = [
+    "bioinformatics",
+    "structural-biology",
+    "molecular-viewer",
+    "pdb",
+    "mmcif",
+    "alphafold",
+    "docking",
+    "biophysics",
+    "pyside6",
+    "pyvista",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26.0",
     "scipy>=1.11.0",
     "requests>=2.31.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/keremuysal/yoda-studio"
+Repository = "https://github.com/keremuysal/yoda-studio"
+Issues = "https://github.com/keremuysal/yoda-studio/issues"
+Changelog = "https://github.com/keremuysal/yoda-studio/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 gui = [

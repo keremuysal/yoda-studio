@@ -4,6 +4,14 @@ All notable changes to **Yoda Studio** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-28
+
+### Added
+- **PyPI & CLI Distribution:** Published `yoda-studio` to PyPI with PEP 740 attestations and `yoda-studio` CLI launcher (`yoda_ui/cli.py`).
+- **Zenodo & Academic Citation:** Added `CITATION.cff` and `.zenodo.json` for automated Zenodo DOI archival and GitHub citation metadata.
+- **Cross-Platform Packaging & GHCR:** Added `Dockerfile`, GitHub Container Registry (`ghcr.io/keremuysal/yoda-studio`), and cross-platform PyInstaller spec for Windows, macOS, and Linux.
+- **Visual Showcase:** Added real 3D renders, 360° turntable GIF, vector 2D PoseView SVG diagram, and GitHub Social Preview.
+
 ## [3.1.0] - 2026-12-28
 
 Global public release of **Yoda Studio v3.1.0**.

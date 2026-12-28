@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib
 
-__version__ = "3.1.0"
+__version__ = "3.1.1"
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     # alignment

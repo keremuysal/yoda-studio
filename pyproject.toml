@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yoda-studio"
-version = "3.1.0"
+version = "3.1.1"
 description = "Open-source biomolecular 3D visualization, structural bioinformatics, docking, and trajectory analysis studio."
 readme = "README.md"
 license = "MIT"

@@ -72,10 +72,12 @@ Built with **PySide6**, **PyVista / VTK**, **NumPy**, and **SciPy**, Yoda Studio
 
 ## Quick Start
 
-### Option A: Download Prebuilt Binary (Windows)
+### Option A: Download Prebuilt Binaries (Windows / macOS / Linux)
 1. Go to the [Releases](https://github.com/keremuysal/yoda-studio/releases/latest) page.
-2. Download `YodaStudio-v3.1.0-win64.zip` and extract it.
-3. Run `YodaStudio.exe`.
+2. Download the archive for your platform:
+   - **Windows (x64):** `YodaStudio-v3.1.0-win64.zip` → extract and run `YodaStudio.exe`.
+   - **macOS (Apple Silicon):** `YodaStudio-v3.1.0-macos-arm64.zip` → extract and open `YodaStudio.app`.
+   - **Linux (x64):** `YodaStudio-v3.1.0-linux-x64.tar.gz` → extract (`tar -xzf YodaStudio-v3.1.0-linux-x64.tar.gz`) and run `./YodaStudio/YodaStudio`.
 
 ### Option B: Install & Run from Source (Windows / macOS / Linux)
 Requires **Python 3.10+**.

@@ -72,10 +72,12 @@
 
 ## Hızlı Başlangıç
 
-### Seçenek A: Hazır Paketi İndirin (Windows)
+### Seçenek A: Hazır Paketleri İndirin (Windows / macOS / Linux)
 1. [Sürümler (Releases)](https://github.com/keremuysal/yoda-studio/releases/latest) sayfasına gidin.
-2. `YodaStudio-v3.1.0-win64.zip` dosyasını indirip klasöre çıkarın.
-3. `YodaStudio.exe` dosyasını çalıştırın.
+2. İşletim sisteminize uygun arşivi indirin:
+   - **Windows (x64):** `YodaStudio-v3.1.0-win64.zip` → klasöre çıkarıp `YodaStudio.exe` dosyasını çalıştırın.
+   - **macOS (Apple Silicon):** `YodaStudio-v3.1.0-macos-arm64.zip` → açıp `YodaStudio.app` uygulamasını başlatın.
+   - **Linux (x64):** `YodaStudio-v3.1.0-linux-x64.tar.gz` → çıkarın (`tar -xzf YodaStudio-v3.1.0-linux-x64.tar.gz`) ve `./YodaStudio/YodaStudio` dosyasını çalıştırın.
 
 ### Seçenek B: Kaynak Koddan Kurulum ve Çalıştırma (Windows / macOS / Linux)
 **Python 3.10+** gerektirir.

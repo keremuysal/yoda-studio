@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Yoda Studio — Open-Source 3D Biomolecular Viewer, Docking &amp; Bioinformatics Suite</title>
+  <meta name="description" content="Yoda Studio is a free, open-source, cross-platform 3D molecular visualization, AlphaFold pLDDT, electrostatic potential (ESP), SASA, 2D PoseView interaction, AutoDock Vina PDBQT docking, and conformational morphing suite in Python." />
+  <meta name="keywords" content="Yoda Studio, biomolecular 3D viewer, free PyMOL alternative, AlphaFold pLDDT viewer, PDB viewer, mmCIF viewer, electrostatic potential ESP, SASA, 2D ligand interaction diagram, AutoDock Vina PDBQT viewer, Kabsch structural alignment, conformational morphing, bioinformatics Python, PySide6, PyVista, 10.5281/zenodo.25729465" />
+  <meta name="author" content="Alimalp Kerem Uysal" />
+  <link rel="canonical" href="https://keremuysal.github.io/yoda-studio/" />
+  <meta name="theme-color" content="#0d1117" />
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://keremuysal.github.io/yoda-studio/" />
+  <meta property="og:title" content="Yoda Studio v3.1 — Open-Source 3D Biomolecular Viewer &amp; Bioinformatics Suite" />
+  <meta property="og:description" content="Free cross-platform desktop suite (Windows, macOS, Linux) and Qt-free Python library for 3D protein visualization, AlphaFold pLDDT, ESP/SASA, docking, structural alignment, and morphing." />
+  <meta property="og:image" content="https://keremuysal.github.io/yoda-studio/assets/social_preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta property="og:image:alt" content="Yoda Studio v3.1 3D Biomolecular Viewer showing SARS-CoV-2 Main Protease" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://keremuysal.github.io/yoda-studio/" />
+  <meta name="twitter:title" content="Yoda Studio v3.1 — Open-Source 3D Biomolecular Viewer &amp; Bioinformatics Suite" />
+  <meta name="twitter:description" content="Cross-platform 3D protein viewer, AlphaFold pLDDT, ESP, SASA, 2D PoseView diagrams, AutoDock Vina docking, Kabsch alignment &amp; morphing. MIT License." />
+  <meta name="twitter:image" content="https://keremuysal.github.io/yoda-studio/assets/social_preview.png" />
+  <meta name="twitter:image:alt" content="Yoda Studio 3D Biomolecular Viewer preview banner" />
+
+  <!-- Structured Data: SoftwareApplication + ScholarlyArticle -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Yoda Studio",
+        "alternateName": "yoda-studio",
+        "softwareVersion": "3.1.1",
+        "applicationCategory": "ScienceApplication",
+        "applicationSubCategory": "Structural Biology & Bioinformatics",
+        "operatingSystem": "Windows, macOS, Linux",
+        "programmingLanguage": "Python",
+        "license": "https://opensource.org/licenses/MIT",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "url": "https://keremuysal.github.io/yoda-studio/",
+        "codeRepository": "https://github.com/keremuysal/yoda-studio",
+        "downloadUrl": "https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0",
+        "installUrl": "https://pypi.org/project/yoda-studio/",
+        "image": [
+          "https://keremuysal.github.io/yoda-studio/assets/social_preview.png",
+          "https://keremuysal.github.io/yoda-studio/assets/demo_3d_cartoon.png",
+          "https://keremuysal.github.io/yoda-studio/assets/demo_alphafold_plddt.png",
+          "https://keremuysal.github.io/yoda-studio/assets/demo_esp_surface.png"
+        ],
+        "screenshot": "https://keremuysal.github.io/yoda-studio/assets/demo_3d_cartoon.png",
+        "description": "Open-source biomolecular 3D visualization, structural bioinformatics, molecular docking, and conformational trajectory analysis desktop suite and Python core library.",
+        "identifier": "https://doi.org/10.5281/zenodo.25729465",
+        "sameAs": [
+          "https://github.com/keremuysal/yoda-studio",
+          "https://pypi.org/project/yoda-studio/",
+          "https://doi.org/10.5281/zenodo.25729465",
+          "https://www.techandlab.com/yoda-studio/",
+          "https://keremuysal.com/en/yoda-studio.html"
+        ],
+        "author": {
+          "@type": "Person",
+          "name": "Alimalp Kerem Uysal",
+          "url": "https://keremuysal.com",
+          "sameAs": [
+            "https://orcid.org/0009-0000-8173-4230",
+            "https://github.com/keremuysal",
+            "https://www.linkedin.com/in/akeremuysal/"
+          ],
+          "affiliation": [
+            {
+              "@type": "CollegeOrUniversity",
+              "name": "Bursa Technical University"
+            },
+            {
+              "@type": "ResearchOrganization",
+              "name": "Koç University Center for Structural Biology and Innovative Drug Design (Kuybiigst-M)"
+            }
+          ]
+        }
+      },
+      {
+        "@type": "ScholarlyArticle",
+        "headline": "Yoda Studio: An Open-Source Cross-Platform Desktop Suite and Core Library for Biomolecular 3D Visualization, Structural Bioinformatics, Docking, and Trajectory Analysis",
+        "author": {
+          "@type": "Person",
+          "name": "Alimalp Kerem Uysal",
+          "identifier": "https://orcid.org/0009-0000-8173-4230"
+        },
+        "datePublished": "2026-12-28",
+        "identifier": "10.5281/zenodo.25729465",
+        "url": "https://doi.org/10.5281/zenodo.25729465",
+        "publisher": {
+          "@type": "Organization",
+          "name": "Zenodo"
+        }
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-alt: #1c222d;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --accent-blue: #58a6ff;
+      --accent-purple: #a371f7;
+      --radius: 14px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --surface-alt: #f0f3f6;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+        --accent: #1a7f37;
+        --accent-blue: #0969da;
+        --accent-purple: #8250df;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    a { color: var(--accent-blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header.site-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 64px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    nav ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    nav a {
+      color: var(--muted);
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+    nav a:hover { color: var(--text); text-decoration: none; }
+
+    .lang-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .hero {
+      padding: 64px 0 48px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; padding-top: 40px; }
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4vw, 3rem);
+      line-height: 1.15;
+      margin: 0 0 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .lead {
+      font-size: 1.08rem;
+      color: var(--muted);
+      margin: 0 0 26px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.94rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--accent-blue); }
+
+    .btn-primary {
+      background: #238636;
+      border-color: #2ea043;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #2ea043; border-color: #3fb950; color: #ffffff; }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .hero-visual {
+      background: #0d1117;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+
+    .hero-visual img {
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+      display: block;
+    }
+
+    .hero-visual figcaption {
+      margin-top: 10px;
+      font-size: 0.84rem;
+      color: #8b949e;
+    }
+
+    section {
+      padding: 48px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    h2 {
+      font-size: 1.75rem;
+      margin: 0 0 12px;
+      letter-spacing: -0.01em;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin: 0 0 28px;
+      max-width: 760px;
+    }
+
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 22px;
+    }
+
+    @media (max-width: 760px) {
+      .gallery-grid { grid-template-columns: 1fr; }
+    }
+
+    figure.card {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    figure.card img {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #0d1117;
+    }
+
+    figure.card figcaption {
+      padding: 14px 16px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    figure.card figcaption strong { color: var(--text); }
+
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    @media (max-width: 900px) {
+      .feature-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 600px) {
+      .feature-grid { grid-template-columns: 1fr; }
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+
+    .feature-card h3 {
+      margin: 0 0 8px;
+      font-size: 1.05rem;
+    }
+
+    .feature-card p {
+      margin: 0;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .install-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    @media (max-width: 820px) {
+      .install-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+
+    .panel h3 { margin: 0 0 12px; font-size: 1.1rem; }
+
+    pre {
+      background: #0d1117;
+      color: #e6edf3;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      font-size: 0.85rem;
+      margin: 10px 0 0;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .dl-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+    }
+
+    .dl-list a {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+
+    .dl-list a:hover { border-color: var(--accent); text-decoration: none; }
+    .dl-meta { color: var(--muted); font-size: 0.82rem; font-weight: 500; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .footer-grid {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    [data-lang-view="tr"] { display: none; }
+    html[lang="tr"] [data-lang-view="en"] { display: none; }
+    html[lang="tr"] [data-lang-view="tr"] { display: block; }
+    html[lang="tr"] span[data-lang-view="tr"],
+    html[lang="tr"] a[data-lang-view="tr"] { display: inline-flex; }
+    html[lang="en"] span[data-lang-view="en"],
+    html[lang="en"] a[data-lang-view="en"] { display: inline-flex; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a href="https://keremuysal.github.io/yoda-studio/" class="brand">
+        <span>Yoda Studio</span>
+        <span class="brand-tag">v3.1.1 · MIT</span>
+      </a>
+      <nav aria-label="Primary navigation">
+        <ul>
+          <li><a href="#showcase">Showcase</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#download">Download</a></li>
+          <li><a href="#cite">Citation &amp; DOI</a></li>
+          <li><a href="https://github.com/keremuysal/yoda-studio" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+          <li><a href="https://pypi.org/project/yoda-studio/" target="_blank" rel="noopener noreferrer">PyPI</a></li>
+          <li><button type="button" id="lang-toggle" class="lang-btn" aria-label="Switch language">TR / EN</button></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" style="border-top: none;">
+      <div>
+        <div class="eyebrow">Open-Source Structural Biology &amp; Bioinformatics Suite</div>
+        <h1 data-lang-view="en">Biomolecular 3D Visualization, Docking &amp; Trajectory Analysis in Python</h1>
+        <h1 data-lang-view="tr">Python ile Açık Kaynaklı 3B Biyomoleküler Görselleştirme, Docking ve Yörünge Analizi</h1>
+
+        <p class="lead" data-lang-view="en">
+          <strong>Yoda Studio</strong> is a free, cross-platform desktop application and Qt-free Python scientific library (<code>yoda_core</code>) for RCSB PDB, mmCIF, and AlphaFold DB visualization, electrostatic potential (ESP), SASA, 2D PoseView ligand interaction maps, AutoDock Vina docking, Kabsch 3D superposition, and conformational morphing.
+        </p>
+        <p class="lead" data-lang-view="tr">
+          <strong>Yoda Studio</strong>; RCSB PDB, mmCIF ve AlphaFold DB (otomatik pLDDT renklendirmeli) görselleştirme, elektrostatik potansiyel (ESP), SASA, 2B PoseView ligand etkileşim haritaları, AutoDock Vina docking, Kabsch 3B yapısal hizalama ve konformasyonel morphing sunan ücretsiz, çapraz platform masaüstü yazılımı ve Qt'den bağımsız Python kütüphanesidir.
+        </p>
+
+        <div class="cta-row">
+          <a href="#download" class="btn btn-primary">Download v3.1 (Win / macOS / Linux)</a>
+          <a href="https://pypi.org/project/yoda-studio/" class="btn" target="_blank" rel="noopener noreferrer">PyPI: pip install yoda-studio</a>
+          <a href="https://doi.org/10.5281/zenodo.25729465" class="btn" target="_blank" rel="noopener noreferrer">Zenodo DOI</a>
+          <a href="https://github.com/keremuysal/yoda-studio" class="btn" target="_blank" rel="noopener noreferrer">Source Code</a>
+        </div>
+
+        <div class="badges">
+          <a href="https://github.com/keremuysal/yoda-studio/releases/tag/v3.1.0"><img src="https://img.shields.io/badge/release-v3.1.0-2ea043?style=flat-square" alt="Yoda Studio Release v3.1.0" width="96" height="20"></a>
+          <a href="https://pypi.org/project/yoda-studio/"><img src="https://img.shields.io/pypi/v/yoda-studio?style=flat-square&color=3776AB" alt="PyPI package yoda-studio" width="92" height="20"></a>
+          <a href="https://doi.org/10.5281/zenodo.25729465"><img src="https://zenodo.org/badge/1422271091.svg" alt="Zenodo DOI 10.5281/zenodo.25729465" width="188" height="20"></a>
+          <img src="https://img.shields.io/badge/tests-297%20passed-2ea043?style=flat-square" alt="297 automated tests passing" width="108" height="20">
+        </div>
+      </div>
+
+      <figure class="hero-visual">
+        <img
+          src="assets/demo_turntable.gif"
+          alt="Yoda Studio 3D biomolecular viewer turntable animation rendering SARS-CoV-2 Main Protease (PDB 6LU7) in rainbow cartoon representation"
+          width="640"
+          height="420"
+          fetchpriority="high"
+        />
+        <figcaption>Real-time 3D Cartoon/Ribbon rendering of SARS-CoV-2 Main Protease (PDB: <code>6LU7</code>) built with <code>yoda_core</code> &amp; PyVista.</figcaption>
+      </figure>
+    </section>
+
+    <section id="showcase">
+      <h2 data-lang-view="en">Visual Showcase — Real Yoda Studio Renders</h2>
+      <h2 data-lang-view="tr">Görsel Vitrin — Gerçek Yoda Studio Çıktıları</h2>
+      <p class="section-sub" data-lang-view="en">All renders and vector diagrams below were generated directly by the Yoda Studio scientific engine without external cloud dependencies.</p>
+      <p class="section-sub" data-lang-view="tr">Aşağıdaki tüm 3B görseller ve vektörel 2B etkileşim haritaları doğrudan Yoda Studio çekirdek motoruyla üretilmiştir.</p>
+
+      <div class="gallery-grid">
+        <figure class="card">
+          <img
+            src="assets/demo_3d_cartoon.png"
+            alt="Yoda Studio 3D molecular visualization of SARS-CoV-2 Main Protease PDB 6LU7 with rainbow N-to-C cartoon ribbon and organic ligand"
+            width="1280"
+            height="760"
+            loading="lazy"
+          />
+          <figcaption><strong>Studio 3D Shading (PDB: 6LU7):</strong> Cartoon/Ribbon protein backbone with N→C rainbow spectrum, organic ligand sticks, and cinematic lighting.</figcaption>
+        </figure>
+
+        <figure class="card">
+          <img
+            src="assets/demo_alphafold_plddt.png"
+            alt="Yoda Studio AlphaFold DB integration showing Hemoglobin Subunit Alpha UniProt P69905 with automatic 4-tier pLDDT confidence coloring"
+            width="1280"
+            height="760"
+            loading="lazy"
+          />
+          <figcaption><strong>AlphaFold DB pLDDT (UniProt: P69905):</strong> One-click EBI AlphaFold retrieval with automatic 4-tier <code>pLDDT</code> confidence coloring and local caching.</figcaption>
+        </figure>
+
+        <figure class="card">
+          <img
+            src="assets/demo_esp_surface.png"
+            alt="Yoda Studio Taubin-smoothed electrostatic potential molecular surface ESP of Crambin PDB 1CRN computed via cKDTree Coulomb potential"
+            width="1280"
+            height="760"
+            loading="lazy"
+          />
+          <figcaption><strong>Electrostatic Potential Surface (PDB: 1CRN):</strong> Taubin-smoothed molecular surface colored by fast cKDTree Coulomb ESP (red negative / blue positive).</figcaption>
+        </figure>
+
+        <figure class="card">
+          <img
+            src="assets/demo_interaction_2d.svg"
+            alt="Yoda Studio 2D PoseView-style ligand interaction diagram SVG showing hydrogen bonds, salt bridges, and hydrophobic binding pocket contacts in PDB 6LU7"
+            width="1200"
+            height="820"
+            loading="lazy"
+          />
+          <figcaption><strong>2D Ligand Interaction Map (PoseView SVG):</strong> Pure-Python PCA &amp; force-directed 2D diagram detecting H-bonds, salt bridges, &pi;-stacking, and hydrophobic contacts.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 data-lang-view="en">Scientific Capabilities</h2>
+      <h2 data-lang-view="tr">Bilimsel Özellikler</h2>
+      <p class="section-sub" data-lang-view="en">Designed as an open-source desktop alternative to commercial molecular viewers, combining 3D graphics, structural bioinformatics, docking, and 3D-print export.</p>
+      <p class="section-sub" data-lang-view="tr">Ticari moleküler görüntüleyicilere açık kaynaklı masaüstü alternatifi: 3B grafik, yapısal biyoinformatik, docking ve 3B baskı çıktısı tek uygulamada.</p>
+
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3>PDB, mmCIF &amp; AlphaFold DB</h3>
+          <p>Asynchronous fetching with local disk cache, automatic AlphaFold <code>pLDDT</code> coloring, and full/selection export to <code>.pdb</code>, <code>.cif</code>, and <code>.sdf</code>.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Biophysical Surface Analytics</h3>
+          <p>5 studio shaders, Taubin-smoothed molecular surfaces, cKDTree Electrostatic Potential (ESP), Fibonacci-sphere SASA/RSA, and Ramachandran reports.</p>
+        </article>
+        <article class="feature-card">
+          <h3>AST Selection &amp; 3D Rulers</h3>
+          <p>PyMOL-style spatial queries (<code>within 5.0 of organic</code>, <code>backbone</code>), synchronized Sequence-Structure Inspector, and Distance / Angle / Dihedral rulers.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Docking &amp; SMILES-to-3D</h3>
+          <p>AutoDock Vina <code>.pdbqt</code> pose viewer with affinity (&Delta;G) &amp; RMSD tables, binding-pocket contact analysis, and geometry-relaxed SMILES-to-3D ligand builder.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Trajectories &amp; Morphing</h3>
+          <p>NMR/trajectory player with 256 MB LRU VTK cache, RMSD / Rg / RMSF / Pairwise Heatmap dashboard, GIF/MP4 export, and Kabsch conformational morphing.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Alignments, BLAST &amp; 3D Print</h3>
+          <p>Iterative Kabsch SVD 3D alignment (TM-Score), Gotoh pairwise &amp; UPGMA progressive MSA, cancellable NCBI BLAST, watertight STL/OBJ/PLY, and EN/TR i18n.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download">
+      <h2 data-lang-view="en">Download &amp; Install</h2>
+      <h2 data-lang-view="tr">İndir ve Kur</h2>
+      <p class="section-sub" data-lang-view="en">Run standalone binaries with zero Python setup, install via PyPI, or pull the official GitHub Container Registry image.</p>
+      <p class="section-sub" data-lang-view="tr">Kurulum gerektirmeyen hazır masaüstü paketlerini indirin, PyPI ile tek komutla kurun veya resmi GHCR Docker imajını çekin.</p>
+
+      <div class="install-grid">
+        <div class="panel">
+          <h3>Standalone Desktop Releases (v3.1.0)</h3>
+          <ul class="dl-list">
+            <li>
+              <a href="https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/YodaStudio-v3.1.0-win64.zip">
+                <span>Windows (x64) — Portable ZIP</span>
+                <span class="dl-meta">465 MB · YodaStudio.exe</span>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/YodaStudio-v3.1.0-macos-arm64.zip">
+                <span>macOS (Apple Silicon) — App Bundle</span>
+                <span class="dl-meta">168 MB · YodaStudio.app</span>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/keremuysal/yoda-studio/releases/download/v3.1.0/YodaStudio-v3.1.0-linux-x64.tar.gz">
+                <span>Linux (x64) — tar.gz Archive</span>
+                <span class="dl-meta">279 MB · ELF Binary</span>
+              </a>
+            </li>
+            <li>
+              <a href="Yoda_Studio_v3.1_Overview.pdf">
+                <span>Academic Software Overview (PDF)</span>
+                <span class="dl-meta">2-page summary + BibTeX</span>
+              </a>
+            </li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h3 id="install-code-title">PyPI &amp; Docker (GHCR)</h3>
+          <pre role="region" aria-labelledby="install-code-title" tabindex="0"><code># Full desktop GUI application (Windows / macOS / Linux):
+pip install "yoda-studio[gui]"
+yoda-studio
+
+# Headless Qt-free scientific core library (yoda_core):
+pip install yoda-studio
+
+# Official GitHub Packages Container Image:
+docker pull ghcr.io/keremuysal/yoda-studio:3.1.0
+docker run --rm ghcr.io/keremuysal/yoda-studio:3.1.0</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="cite">
+      <h2 data-lang-view="en">Academic Citation &amp; Archival DOI</h2>
+      <h2 data-lang-view="tr">Akademik Atıf ve Zenodo DOI</h2>
+      <p class="section-sub">
+        Developed by <strong>Alimalp Kerem Uysal</strong> (<a href="https://orcid.org/0009-0000-8173-4230" target="_blank" rel="noopener noreferrer">ORCID: 0009-0000-8173-4230</a>) — Department of Bioengineering, Bursa Technical University &amp; Koç University Center for Structural Biology and Innovative Drug Design (Kuybiigst-M). Archived on Zenodo at <a href="https://doi.org/10.5281/zenodo.25729465" target="_blank" rel="noopener noreferrer"><code>10.5281/zenodo.25729465</code></a>.
+      </p>
+
+      <div class="panel">
+        <h3 id="bibtex-title">BibTeX</h3>
+        <pre role="region" aria-labelledby="bibtex-title" tabindex="0"><code>@software{uysal_2026_yodastudio,
+  author       = {Uysal, Alimalp Kerem},
+  title        = {Yoda Studio: Open-Source Biomolecular 3D Visualization, Structural Bioinformatics, Docking &amp; Trajectory Analysis Suite},
+  year         = 2026,
+  publisher    = {Zenodo},
+  version      = {v3.1.1},
+  doi          = {10.5281/zenodo.25729465},
+  url          = {https://doi.org/10.5281/zenodo.25729465}
+}</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-grid">
+      <div>© 2026 Alimalp Kerem Uysal · MIT License · Yoda Studio v3.1.1</div>
+      <div class="footer-links">
+        <a href="https://github.com/keremuysal/yoda-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://pypi.org/project/yoda-studio/" target="_blank" rel="noopener noreferrer">PyPI</a>
+        <a href="https://doi.org/10.5281/zenodo.25729465" target="_blank" rel="noopener noreferrer">Zenodo DOI</a>
+        <a href="https://www.techandlab.com/yoda-studio/" target="_blank" rel="noopener noreferrer">Tech&amp;Lab</a>
+        <a href="https://keremuysal.com/en/yoda-studio.html" target="_blank" rel="noopener noreferrer">keremuysal.com</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const btn = document.getElementById("lang-toggle");
+      const saved = localStorage.getItem("yoda_pages_lang");
+      if (saved === "tr" || saved === "en") {
+        document.documentElement.lang = saved;
+      }
+      if (btn) {
+        btn.addEventListener("click", function () {
+          const next = document.documentElement.lang === "tr" ? "en" : "tr";
+          document.documentElement.lang = next;
+          try { localStorage.setItem("yoda_pages_lang", next); } catch (e) {}
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

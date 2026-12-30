@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://keremuysal.github.io/yoda-studio/sitemap.xml

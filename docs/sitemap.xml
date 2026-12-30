@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://keremuysal.github.io/yoda-studio/</loc>
+    <lastmod>2026-12-30</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://keremuysal.github.io/yoda-studio/assets/social_preview.png</image:loc>
+      <image:title>Yoda Studio v3.1 Open-Source 3D Biomolecular Viewer</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://keremuysal.github.io/yoda-studio/assets/demo_3d_cartoon.png</image:loc>
+      <image:title>SARS-CoV-2 Main Protease 6LU7 3D Cartoon Render in Yoda Studio</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://keremuysal.github.io/yoda-studio/assets/demo_alphafold_plddt.png</image:loc>
+      <image:title>AlphaFold DB P69905 pLDDT Confidence Coloring in Yoda Studio</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://keremuysal.github.io/yoda-studio/assets/demo_esp_surface.png</image:loc>
+      <image:title>Crambin 1CRN Electrostatic Potential ESP Surface in Yoda Studio</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keremuysal.github.io/yoda-studio/Yoda_Studio_v3.1_Overview.pdf</loc>
+    <lastmod>2026-12-30</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+</urlset>

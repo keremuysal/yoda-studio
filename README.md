@@ -20,6 +20,7 @@
   <img src="https://img.shields.io/badge/UI-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/i18n-EN%20%7C%20TR-8957e5?style=flat-square" alt="i18n EN | TR">
+  <a href="https://youtu.be/S9LoJICyt6A"><img src="https://img.shields.io/badge/YouTube-5--Min%20Tour-FF0000?style=flat-square&logo=youtube&logoColor=white" alt="YouTube 5-Min Tour"></a>
 </p>
 
 ---
@@ -27,6 +28,22 @@
 **Yoda Studio** is a cross-platform scientific desktop application and Qt-free Python core library (`yoda_core`) for 3D biomolecular visualization, biophysical analysis, structural and sequence alignment, molecular docking pose inspection, conformational morphing, and publication-ready figure/3D-print export.
 
 Built with **PySide6**, **PyVista / VTK**, **NumPy**, and **SciPy**, Yoda Studio delivers a fast, responsive, zero-cloud-lock-in desktop environment designed for structural biologists, bioinformaticians, medicinal chemists, and students worldwide.
+
+---
+
+## Video Walkthrough
+
+<p align="center">
+  <a href="https://youtu.be/S9LoJICyt6A">
+    <img src="docs/assets/youtube_thumb_en.png" alt="Watch Yoda Studio v3.1.1 5-Minute Tour on YouTube" width="640" />
+  </a>
+  <br>
+  <strong><a href="https://youtu.be/S9LoJICyt6A">▶ Watch 5-Minute Full Tour (EN)</a></strong>
+  &nbsp;•&nbsp;
+  <a href="https://youtube.com/shorts/stZH3a5A4tM">⚡ 60s YouTube Shorts (EN)</a>
+  &nbsp;•&nbsp;
+  <a href="https://youtu.be/CXwzsUqPJEQ">🇹🇷 Türkçe 5dk Tanıtım</a>
+</p>
 
 ---
 

@@ -20,6 +20,7 @@
   <img src="https://img.shields.io/badge/Arayüz-PySide6%20%2B%20PyVista-41CD52?style=flat-square" alt="PySide6 + PyVista">
   <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue?style=flat-square" alt="MIT Lisansı"></a>
   <img src="https://img.shields.io/badge/i18n-EN%20%7C%20TR-8957e5?style=flat-square" alt="i18n EN | TR">
+  <a href="https://youtu.be/CXwzsUqPJEQ"><img src="https://img.shields.io/badge/YouTube-5dk%20Tan%C4%B1t%C4%B1m-FF0000?style=flat-square&logo=youtube&logoColor=white" alt="YouTube 5dk Tanıtım"></a>
 </p>
 
 ---
@@ -27,6 +28,22 @@
 **Yoda Studio**; 3B biyomoleküler görselleştirme, biyofiziksel analiz, yapısal ve dizi hizalama, moleküler yerleştirme (docking) inceleme, konformasyonel geçiş (morphing) ve yayın/3B baskı çıktıları üretimi için geliştirilmiş çapraz platform bilimsel masaüstü yazılımı ve Qt'den bağımsız Python çekirdek kütüphanesidir (`yoda_core`).
 
 **PySide6**, **PyVista / VTK**, **NumPy** ve **SciPy** üzerine inşa edilen Yoda Studio; yapısal biyologlar, biyoinformatikçiler, tıbbi kimyacılar ve öğrenciler için hızlı, tepkisel ve bulut bağımlılığı olmayan modern bir masaüstü deneyimi sunar.
+
+---
+
+## Video Tanıtım
+
+<p align="center">
+  <a href="https://youtu.be/CXwzsUqPJEQ">
+    <img src="docs/assets/youtube_thumb_tr.png" alt="Yoda Studio v3.1.1 5 Dakikalık YouTube Tanıtım Videosu" width="640" />
+  </a>
+  <br>
+  <strong><a href="https://youtu.be/CXwzsUqPJEQ">▶ 5 Dakikalık Tam Tanıtımı İzle (TR)</a></strong>
+  &nbsp;•&nbsp;
+  <a href="https://youtube.com/shorts/r1XKjAc_2ek">⚡ 60 sn YouTube Shorts (TR)</a>
+  &nbsp;•&nbsp;
+  <a href="https://youtu.be/S9LoJICyt6A">🇬🇧 5-Minute English Tour</a>
+</p>
 
 ---
 

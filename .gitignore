@@ -53,3 +53,6 @@ $RECYCLE.BIN/
 
 # Local application cache
 *.log
+
+# Local promo video production workspace
+promo_video/

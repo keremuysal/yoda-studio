@@ -214,4 +214,4 @@ Derlenen dağıtım klasörü `dist/YodaStudio/` altında oluşur.
 
 ## Lisans
 
-[MIT Lisansı](LICENSE) altında yayınlanmıştır. Telif Hakkı © 2026 A. Kerem Uysal (Kuybiigst-M).
+[MIT Lisansı](LICENSE) altında yayınlanmıştır. Telif Hakkı © 2027 A. Kerem Uysal (Kuybiigst-M).

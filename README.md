@@ -249,4 +249,4 @@ The distributable folder is generated at `dist/YodaStudio/`.
 
 ## License
 
-Released under the [MIT License](LICENSE). Copyright © 2026 A. Kerem Uysal (Kuybiigst-M).
+Released under the [MIT License](LICENSE). Copyright © 2027 A. Kerem Uysal (Kuybiigst-M).
